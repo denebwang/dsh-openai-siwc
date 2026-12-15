@@ -34,6 +34,11 @@ import {
 
 const NEW_ACCOUNT = 'new'
 
+/** Notice text shared with the login adapters; safe to show to the user. */
+export const PREVIOUS_ACCOUNT_REVOCATION_UNCONFIRMED =
+  'Signed in, but ChatGPT did not confirm that the previous account session was revoked. ' +
+  'You can disconnect this app in ChatGPT Settings to be sure.'
+
 export interface FlowDeps {
   credentials: () => CredentialProvider
   endpoints: SiwcEndpoints
@@ -136,7 +141,10 @@ export function createSignInFlow(deps: FlowDeps): AuthorizationFlow {
         // Replacing another account's live session: end its renewable grant first.
         if (previous?.refreshToken && (previous.clientId !== outcome.clientId || previous.subject !== identity.subject)) {
           const revoked = await revokeRefreshToken(deps.endpoints, { clientId: previous.clientId, refreshToken: previous.refreshToken })
-          if (!revoked) deps.logger.warn('could not confirm revocation of the previously signed-in account')
+          if (!revoked) {
+            deps.logger.warn('could not confirm revocation of the previously signed-in account')
+            session.notify({ message: PREVIOUS_ACCOUNT_REVOCATION_UNCONFIRMED })
+          }
         }
 
         await session.commit(toRecord(sessionFromTokens(tokens, {

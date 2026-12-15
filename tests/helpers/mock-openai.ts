@@ -37,6 +37,10 @@ export interface MockOptions {
   rogueSigner?: boolean
   /** Override the ID token `sub`. */
   subject?: string
+  /** Override the ID token `email`. */
+  email?: string
+  /** Make the revoke endpoint fail, as if remote revocation could not be confirmed. */
+  revokeFailure?: boolean
 }
 
 interface AuthCode {
@@ -61,6 +65,7 @@ export class MockOpenAI {
   revoked: string[] = []
   authorizeRequests: URLSearchParams[] = []
   tokenRequests: URLSearchParams[] = []
+  private registrationsIssued = 0
   responsesBodies: Record<string, unknown>[] = []
   /** Next Responses answer: SSE events, or an HTTP error. */
   nextResponse: { events: SseEvent[]; truncate?: boolean; contentType?: string | null } | { status: number; json: unknown; headers?: Record<string, string> } = {
@@ -119,6 +124,13 @@ export class MockOpenAI {
     await new Promise((r) => this.server.close(r))
   }
 
+  private nextIssuedClientId(): string {
+    this.registrationsIssued += 1
+    return this.registrationsIssued === 1
+      ? ISSUED_CLIENT_ID
+      : `oaiapp_test_client_${String(this.registrationsIssued).padStart(4, '0')}`
+  }
+
   /** Sign an arbitrary ID token with the published (or rogue) key. */
   async signIdToken(claims: Record<string, unknown>, opts: { rogue?: boolean; expSeconds?: number; alg?: string } = {}) {
     const jwt = new SignJWT(claims)
@@ -144,7 +156,13 @@ export class MockOpenAI {
     this.accessTokens.add(access)
     this.refreshTokens.set(refresh, clientId)
     const idToken = await this.signIdToken(
-      { iss: this.base, aud: clientId, sub: this.options.subject ?? SUBJECT, email: EMAIL, ...(nonce ? { nonce } : {}) },
+      {
+        iss: this.base,
+        aud: clientId,
+        sub: this.options.subject ?? SUBJECT,
+        email: this.options.email ?? EMAIL,
+        ...(nonce ? { nonce } : {}),
+      },
       { rogue: this.options.rogueSigner },
     )
     return {
@@ -175,7 +193,7 @@ export class MockOpenAI {
       } else {
         const code = `code_${randomBytes(8).toString('hex')}`
         const isNew = q.get('client_id') === 'dynamic_agent_client'
-        const clientId = isNew ? ISSUED_CLIENT_ID : q.get('client_id')!
+        const clientId = isNew ? this.nextIssuedClientId() : q.get('client_id')!
         this.codes.set(code, { clientId, challenge: q.get('code_challenge')!, redirectUri: q.get('redirect_uri')!, nonce: q.get('nonce')! })
         redirect.searchParams.set('code', code)
         redirect.searchParams.set('scope', this.options.grantedScope ?? ALL_SCOPES)
@@ -226,6 +244,10 @@ export class MockOpenAI {
     }
 
     if (url.pathname === '/api/accounts/oauth/revoke' && req.method === 'POST') {
+      if (this.options.revokeFailure) {
+        res.writeHead(503).end('revocation unavailable')
+        return
+      }
       const p = await form()
       this.revoked.push(p.get('token') ?? '')
       this.refreshTokens.delete(p.get('token') ?? '')

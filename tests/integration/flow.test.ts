@@ -388,7 +388,7 @@ describe('plugin lifecycle', () => {
   })
 })
 
-describe('/siwc login (DSH 0.2.1 has no generic sign-in UI)', () => {
+describe('/siwc login', () => {
   const run = (cmd: ReturnType<typeof createSiwcCommand>, rawInput: string, signal = new AbortController().signal) =>
     cmd.handler({ rawInput, signal } as never)
   const loginCommand = (openBrowser: (url: string) => Promise<void>) =>
@@ -418,6 +418,32 @@ describe('/siwc login (DSH 0.2.1 has no generic sign-in UI)', () => {
     expect(mock.authorizeRequests[1]!.get('client_id')).toBe(ISSUED_CLIENT_ID)
     await run(cmd, 'login new')
     expect(mock.authorizeRequests[2]!.get('client_id')).toBe('dynamic_agent_client')
+  })
+
+  it('reuses the active account for login again and the most recently saved account after logout', async () => {
+    const cmd = loginCommand(async (url) => {
+      await mock.completeBrowserSignIn(url)
+    })
+    await run(cmd, 'login')
+    const first = parseRegistry(await h.ctx.credentials.readRecord(REGISTRY_KEY))!.registrations[0]!
+
+    mock.options.subject = 'subject-account-b'
+    mock.options.email = 'account-b@example.com'
+    await run(cmd, 'login new')
+    const registrations = parseRegistry(await h.ctx.credentials.readRecord(REGISTRY_KEY))!.registrations
+    expect(registrations).toHaveLength(2)
+    const second = registrations[1]!
+    expect(second).toMatchObject({ subject: 'subject-account-b', email: 'account-b@example.com' })
+    expect(second.clientId).not.toBe(first.clientId)
+
+    await run(cmd, 'login')
+    expect(mock.authorizeRequests[2]!.get('client_id')).toBe(second.clientId)
+    expect(parseSession(await h.ctx.credentials.readRecord(SESSION_KEY))!.subject).toBe('subject-account-b')
+
+    await run(cmd, 'logout')
+    await run(cmd, 'login')
+    expect(mock.authorizeRequests[3]!.get('client_id')).toBe(second.clientId)
+    expect(parseSession(await h.ctx.credentials.readRecord(SESSION_KEY))!.subject).toBe('subject-account-b')
   })
 
   it('stops cleanly when the browser cannot be opened', async () => {

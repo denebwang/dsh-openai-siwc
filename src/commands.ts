@@ -1,13 +1,14 @@
 /**
  * `/siwc login | status | models | logout`: sign-in, diagnostics and sign-out.
  * Output never contains tokens; the client id is shortened and the host id is
- * opaque. DSH 0.2.1 has no generic settings UI for third-party authorization
- * flows, so `login` drives the registered flow from here.
+ * opaque. `runLogin` and `readStatusFacts` are shared by the command and the
+ * settings page's Host Remote so both surfaces run one authorization flow.
  */
 import { AuthorizationDeclinedError, type AuthorizationService } from '@deepseek-ai/dsh-authorization'
 import type { CommandDefinition } from '@deepseek-ai/dsh-commands'
 import type { SiwcAdapter } from './adapter.ts'
 import type { OpenBrowser } from './browser.ts'
+import { PREVIOUS_ACCOUNT_REVOCATION_UNCONFIRMED } from './flow.ts'
 import { SESSION_KEY } from './store.ts'
 import { hasPlanUsage } from './oauth.ts'
 import { PLAN_USAGE_SCOPE, USAGE_SETTINGS_URL } from './protocol.ts'
@@ -47,6 +48,24 @@ export function formatStatus(f: StatusFacts): string {
   return lines.join('\n') + failure
 }
 
+/** Read the facts shown by both `/siwc status` and the settings page; never includes tokens. */
+export async function readStatusFacts(session: SiwcSession, adapter: SiwcAdapter): Promise<StatusFacts> {
+  const s = await session.current()
+  const lastSignInError = (await session.registry())?.lastSignInError
+  if (!s) return { signedIn: false, catalogError: adapter.lastCatalogError, lastSignInError }
+  return {
+    signedIn: true,
+    email: s.email,
+    clientId: s.clientId,
+    scopes: s.scopes,
+    planUsage: hasPlanUsage(s.scopes),
+    expiresInSeconds: Math.round((s.expiresAt - Date.now()) / 1000),
+    hasRefreshToken: !!s.refreshToken,
+    catalogError: adapter.lastCatalogError,
+    lastSignInError,
+  }
+}
+
 export interface LoginDeps {
   authorization: () => AuthorizationService
   /** Opens the authorization URL; the URL never enters command output or logs. */
@@ -55,16 +74,52 @@ export interface LoginDeps {
   authorizeUrl: string
 }
 
+/** A sign-in attempt, factored so the command and the settings page share one implementation. */
+export type LoginOutcome =
+  | {
+      status: 'authorized'
+      email?: string
+      messages: string[]
+      previousAccountRevocationUnconfirmed: boolean
+    }
+  | { status: 'cancelled' }
+  | { status: 'browser-unavailable'; message: string }
+
 /**
- * Run the registered sign-in flow without a settings UI.
- * @param useNew - register another ChatGPT account instead of reusing the first saved one.
+ * The saved registration the flow should reuse. Prefer the signed-in account;
+ * after sign-out prefer the most recently saved account (the registry moves
+ * the account just used to the end). Any unexpected read falls back to the
+ * flow's own prompt options.
  */
-async function login(deps: LoginDeps, session: SiwcSession, useNew: boolean, signal: AbortSignal): Promise<string> {
+async function preferredSavedIndex(session: SiwcSession): Promise<number | undefined> {
+  try {
+    const saved = (await session.registry())?.registrations ?? []
+    if (saved.length === 0) return undefined
+    const current = await session.current()
+    if (current) {
+      const index = saved.findIndex((registration) =>
+        registration.clientId === current.clientId && registration.subject === current.subject)
+      if (index >= 0) return index
+    }
+    return saved.length - 1
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Run the registered sign-in flow for whichever surface started it.
+ * @param useNew - register another ChatGPT account instead of reusing a saved registration.
+ */
+export async function runLogin(deps: LoginDeps, session: SiwcSession, useNew: boolean, signal: AbortSignal): Promise<LoginOutcome> {
   const messages: string[] = []
+  let previousAccountRevocationUnconfirmed = false
   let openFailure: unknown
+  const preferredIndex = useNew ? undefined : await preferredSavedIndex(session)
   const attempt = new AbortController()
   const onAbort = () => attempt.abort(signal.reason)
   signal.addEventListener('abort', onAbort, { once: true })
+  if (signal.aborted) attempt.abort(signal.reason)
   try {
     const outcome = await deps.authorization().begin({
       key: SESSION_KEY,
@@ -77,24 +132,43 @@ async function login(deps: LoginDeps, session: SiwcSession, useNew: boolean, sig
               attempt.abort(error)
             })
           } else {
+            if (notice.message === PREVIOUS_ACCOUNT_REVOCATION_UNCONFIRMED) previousAccountRevocationUnconfirmed = true
             messages.push(notice.url ? `${notice.message} ${notice.url}` : notice.message)
           }
         },
         async prompt(p) {
           if (p.kind !== 'select') throw new AuthorizationDeclinedError()
-          const saved = p.options.find((o) => o.id !== 'new')
-          return useNew || !saved ? 'new' : saved.id
+          if (useNew) return 'new'
+          if (preferredIndex !== undefined) {
+            const preferred = p.options.find((option) => option.id === String(preferredIndex))
+            if (preferred) return preferred.id
+          }
+          const saved = p.options.filter((option) => option.id !== 'new')
+          const fallback = saved[saved.length - 1]
+          return fallback ? fallback.id : 'new'
         },
       },
     })
     if (openFailure) {
-      return `Could not open the system browser (${redact(String(openFailure))}). Sign-in was not started.`
+      return { status: 'browser-unavailable', message: redact(String(openFailure)) }
     }
-    if (outcome.status === 'cancelled') return 'Sign-in cancelled.'
+    if (outcome.status === 'cancelled') return { status: 'cancelled' }
     const s = await session.current()
-    return [`Signed in to ChatGPT${s?.email ? ` as ${s.email}` : ''}.`, ...messages].join('\n')
+    return { status: 'authorized', email: s?.email, messages, previousAccountRevocationUnconfirmed }
   } finally {
     signal.removeEventListener('abort', onAbort)
+  }
+}
+
+/** Text form used by the `/siwc` command. */
+export function formatLoginOutcome(outcome: LoginOutcome): string {
+  switch (outcome.status) {
+    case 'authorized':
+      return [`Signed in to ChatGPT${outcome.email ? ` as ${outcome.email}` : ''}.`, ...outcome.messages].join('\n')
+    case 'cancelled':
+      return 'Sign-in cancelled.'
+    case 'browser-unavailable':
+      return `Could not open the system browser (${outcome.message}). Sign-in was not started.`
   }
 }
 
@@ -111,27 +185,11 @@ export function createSiwcCommand(session: SiwcSession, adapter: SiwcAdapter, lo
           case 'login new': {
             if (!loginDeps) return { kind: 'error', text: 'Sign-in is not available in this composition.' }
             adapter.invalidateCatalog()
-            return { kind: 'success', text: await login(loginDeps, session, sub === 'login new', signal) }
+            const outcome = await runLogin(loginDeps, session, sub === 'login new', signal)
+            return { kind: 'success', text: formatLoginOutcome(outcome) }
           }
           case 'status': {
-            const s = await session.current()
-            const lastSignInError = (await session.registry())?.lastSignInError
-            return {
-              kind: 'success',
-              text: formatStatus(s
-                ? {
-                    signedIn: true,
-                    email: s.email,
-                    clientId: s.clientId,
-                    scopes: s.scopes,
-                    planUsage: hasPlanUsage(s.scopes),
-                    expiresInSeconds: Math.round((s.expiresAt - Date.now()) / 1000),
-                    hasRefreshToken: !!s.refreshToken,
-                    catalogError: adapter.lastCatalogError,
-                    lastSignInError,
-                  }
-                : { signedIn: false, catalogError: adapter.lastCatalogError, lastSignInError }),
-            }
+            return { kind: 'success', text: formatStatus(await readStatusFacts(session, adapter)) }
           }
           case 'models': {
             adapter.invalidateCatalog()

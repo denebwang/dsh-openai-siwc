@@ -13,6 +13,7 @@ import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
 import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local'
 import { Config, applyWith } from '../../src/index.ts'
 import type { SiwcAdapter } from '../../src/adapter.ts'
+import type { OpenBrowser } from '../../src/browser.ts'
 import type { SiwcSession } from '../../src/session.ts'
 import type { MockOpenAI } from './mock-openai.ts'
 
@@ -25,7 +26,12 @@ export interface Harness {
   dispose(): Promise<void>
 }
 
-export async function mountHarness(mock: MockOpenAI, config: Partial<Config> = {}, credentialsPath?: string): Promise<Harness> {
+export async function mountHarness(
+  mock: MockOpenAI,
+  config: Partial<Config> = {},
+  credentialsPath?: string,
+  openBrowser?: OpenBrowser,
+): Promise<Harness> {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-siwc-'))
   const path = credentialsPath ?? join(dir, '.credentials.yaml')
   const ctx = new Context()
@@ -38,7 +44,7 @@ export async function mountHarness(mock: MockOpenAI, config: Partial<Config> = {
     name: 'openai-siwc',
     inject: ['llm', 'credentials', 'authorization'],
     apply: (c: Context) => {
-      handles = applyWith(c, Config(config as Config), mock.endpoints, 5_000)
+      handles = applyWith(c, Config(config as Config), mock.endpoints, 5_000, openBrowser)
     },
   })
   return {

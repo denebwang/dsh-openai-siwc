@@ -15,7 +15,7 @@ It is **not**:
 ## Requirements
 
 - Per OpenAI, ChatGPT plan usage is for **eligible ChatGPT Plus / Pro users** in open-source, locally run apps. An ineligible account (for example ChatGPT Free) is refused during sign-in, at the code exchange (`invalid_grant`).
-- Compatibility: DSH **0.3.0-rc.1 through 0.3.x** (`engines.dsh` `>=0.3.0-rc.1 <0.4.0-0`, `@deepseek-ai/cordis ~4.2.0`, `@deepseek-ai/schemastery ~3.20.0`); Node.js ≥ 22 (DSH 0.3 itself requires Node.js 24.22.3+ or 26.13.1+). Typechecked and tested against the DSH 0.3.0-rc.2 SDK. The DSH SDK is still pre-release and can change incompatibly between minor versions, so the range stops before 0.4.0 and a matching plugin release follows each DSH minor update.
+- Compatibility: DSH **0.3.0-rc.2 through 0.3.x** (`engines.dsh` `>=0.3.0-rc.2 <0.4.0-0`, `@deepseek-ai/cordis ~4.2.0`, `@deepseek-ai/schemastery ~3.20.0`); Node.js ≥ 22 (DSH 0.3 itself requires Node.js 24.22.3+ or 26.13.1+). Typechecked and tested against the DSH 0.3.0-rc.2 SDK. The DSH SDK is still pre-release and can change incompatibly between minor versions, so the range stops before 0.4.0 and a matching plugin release follows each DSH minor update.
 - For Plus users, the five-hour usage limit is shared across every app that uses the ChatGPT plan. Manage usage and app access at <https://chatgpt.com/settings/usage>.
 
 ## Install
@@ -53,15 +53,21 @@ Override by id in the profile's `cordis.patch.yml`:
 
 The OpenAI endpoints are **not configurable**, so a tampered configuration cannot send tokens elsewhere.
 
+## Settings page
+
+Open **Settings → OpenAI SIWC** in the DSH Web GUI. The page shows the current ChatGPT account, whether plan usage was granted, and any last sign-in or model-list error. From there you can **Sign in with ChatGPT**, **Sign in again**, **Use another account** (equivalent to `/siwc login new`), or **Sign out** after confirming. **Sign in again** reuses the saved registration of the account currently signed in; when signed out, the default sign-in reuses the most recently saved account. **Use another account** registers another ChatGPT account instead of reusing a saved registration.
+
+The **Plan balance** card shows **Unavailable** on purpose. OpenAI's SIWC contract currently exposes only the public `/v1/models` and `/v1/responses` endpoints; it provides no supported way to read a remaining ChatGPT plan balance or reset time from these sign-ins. This page does not call undocumented ChatGPT backend endpoints, borrow another app's Codex credentials, or estimate a number. Use **View usage in ChatGPT** to open the official usage page. See OpenAI's [models and inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) and [errors and recovery](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery) documentation for the supported contract and usage-limit errors.
+
 ## Sign in
 
-DSH 0.2.1's settings UI has no entry point for third-party authorization flows yet, so sign-in uses a slash command:
+The primary entry is **Settings → OpenAI SIWC**. Signing in from the page opens your **system browser** and updates the page when the callback finishes.
 
-1. Run `/siwc login` **inside a conversation** (`/siwc login new` adds another ChatGPT account). The empty composer on the DSH home page does not display command output.
+1. Open **Settings → OpenAI SIWC** and click **Sign in with ChatGPT**. If you are already signed in, use **Sign in again** or **Use another account** (`/siwc login new` is the equivalent slash command).
 2. The plugin opens your **system browser** (as the official docs require). Sign in to ChatGPT, confirm the agent name ("DSH OpenAI SIWC"), and **allow ChatGPT plan usage**.
-3. The browser returns to `http://127.0.0.1:<random port>/auth/callback` and shows "Sign-in finished"; the command prints "Signed in to ChatGPT as …".
+3. The browser returns to `http://127.0.0.1:<random port>/auth/callback` and shows "Sign-in finished"; the settings page updates to **Signed in** with the account email.
 
-The authorization URL goes only to the browser; it never appears in command output or session logs. If plan usage is not granted, the plugin keeps the sign-in but requests fail with `SIWC_PLAN_USAGE_DISABLED` — sign in again and allow it.
+The same flow is available from a slash command: run `/siwc login` (or `/siwc login new`) **inside a conversation**. The empty composer on the DSH home page does not display command output. The authorization URL goes only to the browser; it never appears in the settings page, command output, or session logs. If plan usage is not granted, the plugin keeps the sign-in but requests fail with `SIWC_PLAN_USAGE_DISABLED` — sign in again and allow it.
 
 ## Usage
 
@@ -86,9 +92,7 @@ The authorization URL goes only to the browser; it never appears in command outp
 
 ## Sign out
 
-```
-/siwc logout
-```
+Use the **Sign out** button on **Settings → OpenAI SIWC** and confirm the inline prompt, or run `/siwc logout` in a conversation.
 
 Stops using the tokens, revokes the refresh token with OpenAI (retrying on failure), then deletes the local tokens. The issued client id and this host's id are kept for the next sign-in. If revocation cannot be confirmed, the plugin says so; you can then disconnect the app in ChatGPT settings.
 
@@ -113,8 +117,8 @@ Refresh runs inside DSH's cross-process exclusive write, so several DSH processe
 
 | Symptom / code | Cause and fix |
 |---|---|
-| `MISSING_CREDENTIAL` | Not signed in. Run `/siwc login` |
-| `SIWC_PLAN_USAGE_DISABLED` | Plan usage was not granted at sign-in. Run `/siwc login` and allow it |
+| `MISSING_CREDENTIAL` | Not signed in. Use **Settings → OpenAI SIWC → Sign in with ChatGPT** or run `/siwc login` |
+| `SIWC_PLAN_USAGE_DISABLED` | Plan usage was not granted at sign-in. Sign in again from the settings page or run `/siwc login` and allow it |
 | Sign-in fails with `invalid_grant` | Most often the account is not Plus/Pro (Free accounts are refused at the code exchange). After upgrading, run `/siwc login` again; the plugin reuses the client id it kept |
 | "Could not open the system browser" | No system browser could be launched (e.g. a headless machine); the plugin only supports running locally |
 | Sign-in reports "declined in the browser" | Authorization was declined. Sign in again and allow it, or use another provider (such as your own API key) |
@@ -142,6 +146,8 @@ pnpm pack:verify # pack and print the SHA-256 of the build artifact
 
 Install a local build into DSH: `"$DSH" plugin --profile <profile> add "file:/absolute/path/hackforjoy-dsh-openai-siwc-<version>.tgz"`. Re-installing the same version requires `remove` then `add`.
 
+The settings page is `client.js` at the package root. It is plain browser JavaScript for DSH's installed Client module loader and has no bundle step; the Host operations it calls live in `src/remote.ts`.
+
 The integration tests mount the real `@deepseek-ai/dsh-llm`, `dsh-authorization`, `dsh-credentials-local`, and `dsh-attachment-local` (all on temp directories) against `tests/helpers/mock-openai.ts`. The mock implements the official protocol strictly — PKCE is verified, `redirect_uri`/`resource`/`client_id` must match, refresh tokens rotate and reuse is rejected, forbidden fields are refused — and reproduces live behavior observed on the real endpoint (SSE without `Content-Type`, `x-oai-request-id`). `DSH_HOME` points at a temp directory, so tests never touch a real `~/.dsh`.
 
 Each [GitHub Release](https://github.com/HackForJoy/dsh-openai-siwc/releases) attaches the exact npm tarball and its `SHA256SUMS` (`sha256sum -c SHA256SUMS`). From 0.1.1 on, npm versions are published by GitHub Actions through npm Trusted Publishing with provenance, linking each version to the commit and workflow run that built it; 0.1.0 was published manually and has no provenance.
@@ -152,6 +158,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute and [CHANGELOG.md](CHANGELO
 
 - **Verified against the real service (DSH 0.2.1-rc.3, an eligible ChatGPT account)**: sign-in, sign-in again after logout, model list, streaming text, multi-turn, tool-call round trips, token refresh and rotation, reasoning effort, image input, logout with remote revocation; no tokens in logs or session files.
 - **DSH 0.3.0-rc.2 compatibility**: typechecked and tested against the 0.3.0-rc.2 SDK. The only failing test on Windows is the pre-existing owner-only credential-mode assertion, which cannot pass on that platform. Live-service verification was not repeated on 0.3.0.
+- **Settings page on DSH 0.3.0-rc.2**: the installed Client registers **Settings → OpenAI SIWC** and its navigation icon. The Host operations pass integration tests for sign-in, saved-account selection, cancellation, sign-out, the quota-unavailable state, the unconfirmed-revocation warning, and non-disclosure of tokens, including calls through the real Host Gateway against the local mock OpenAI server. Browser-level visual review and an end-to-end sign-in from the page against the real OpenAI service were not performed in this environment.
 - Not yet verified against the real service: adding a second account with `/siwc login new`; a real `IMAGE_OFFLOAD_REQUIRED` (the server's image limit is unpublished).
 - Behavior the official docs leave open, as observed on the real service: [`docs/research/openai-siwc-protocol.md` §16](docs/research/openai-siwc-protocol.md).
 - One active account at a time (several can be saved and chosen at sign-in).

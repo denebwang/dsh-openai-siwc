@@ -96,3 +96,8 @@
 - **D4/D5 修订：能力来自账号目录。** 实测发现 `/v1/models` 包含 `input_modalities`、`context_window` 和 `supported_reasoning_levels`（文档未列出）。插件据此声明输入模态、上下文窗口和推理档位，可选档位 = 目录级别 ∩ API 文档允许的值（实测 API 拒绝目录中的 `ultra`）。不设置默认档位（实测服务端默认值与目录的 `default_reasoning_level` 不一致）。
 - **图片**：目录声明 `image` 的模型，用户消息和工具结果中的图片通过 `ctx.attachments.readImageRequest` 生成路由版本，以 data URL 内联发送，并附上 DSH 的标准描述文本。图片总量按 `maxRequestImageBytes`（默认 20 MiB，保守值）计算，超出时抛出 `IMAGE_OFFLOAD_REQUIRED`，交给 DSH 卸载最早的图片。附件服务通过 `ctx.get('attachments')` 可选获取：没有挂载附件服务的组合仍能加载插件，只是遇到图片时会明确报错。
 - **错误传播**：`resolveModel` 只在**未登录**时回退为保守信息（纯文本、无档位）；刷新失败、网络错误等都作为该次请求的错误抛出，不会被静默降级。
+
+## 后续更新（2026-12-16）
+
+- DSH 0.3.0-rc.2 的 Web Client 提供 `settings.section` 与 `settings.section.icon` 插槽。插件 0.2.0 在 **设置 → OpenAI SIWC** 增加设置页，通过 Client-callable Host Remote 调用与 `/siwc login` 相同的 `runLogin` 和 `ctx.authorization.begin()` 流程；`/siwc login [new]` 保留为备用入口。Host 侧仍只把授权 URL 交给系统浏览器，页面只收到状态、邮箱和结果，不会收到 token。
+- OpenAI 的 SIWC 接口目前仍没有受支持的剩余额度或重置时间查询。设置页的“套餐额度”明确显示“不可用”，并提供 ChatGPT 官方用量页链接；不会调用未公开的 ChatGPT 后端接口或借用其他应用的 Codex 凭据。

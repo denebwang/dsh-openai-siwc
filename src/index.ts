@@ -17,6 +17,7 @@ import { openSystemBrowser, type OpenBrowser } from './browser.ts'
 import { createSiwcCommand } from './commands.ts'
 import { createSignInFlow } from './flow.ts'
 import { OFFICIAL_ENDPOINTS, type SiwcEndpoints } from './protocol.ts'
+import { SiwcUiRemote } from './remote.ts'
 import { SiwcSession } from './session.ts'
 import { PLUGIN_NAME, SESSION_KEY } from './store.ts'
 
@@ -64,6 +65,13 @@ export function applyWith(
       openBrowser,
       authorizeUrl: endpoints.authorize,
     }))
+  })
+  ctx.plugin(SiwcUiRemote, {
+    session,
+    adapter,
+    authorization: () => ctx.authorization,
+    openBrowser,
+    authorizeUrl: endpoints.authorize,
   })
   return { session, adapter }
 }

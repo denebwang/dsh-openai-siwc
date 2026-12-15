@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
+### Added
+
+- A settings page under **Settings → OpenAI SIWC**. It shows the current ChatGPT account, whether plan usage was granted, and the last sign-in or model-list error. The page provides **Sign in with ChatGPT**, **Sign in again**, **Use another account** (equivalent to `/siwc login new`), and a confirmed **Sign out** action.
+- The page drives the same registered authorization flow and credential store as `/siwc login`, through a small Client-callable Host Remote Service (`openaiSiwc`). Tokens stay in the Host; the Client receives only account facts and action results. The sign-in attempt is withdrawn when the page closes or the user cancels the wait.
+- Localized English and Chinese settings copy, a navigation icon for **Settings → OpenAI SIWC**, and localized package title/description plus an original package icon for Plugin Manager.
+- A **Plan balance** card that explicitly reports **Unavailable** and links to the official ChatGPT usage page. OpenAI's SIWC API currently exposes no supported way to read remaining ChatGPT plan usage or reset times, so the page does not estimate or display an unsupported number.
+
+### Changed
+
+- Requires DSH `>=0.3.0-rc.2 <0.4.0-0` and declares `@deepseek-ai/dsh-typert-protocol` as a Host-provided peer dependency.
+- English and Chinese READMEs now document the settings page as the primary sign-in entry; the slash commands remain available.
+- Settings page feedback was refined: after a successful sign-in or sign-out the old account card is cleared while the fresh status loads; cancellation shows a pending state immediately; inline sign-out confirmation supports Escape and moves keyboard focus with the inline controls; and theme state colors are used on borders rather than small text so labels keep readable contrast.
+
+### Fixed
+
+- The `/siwc` command and the settings page now share one sign-in and status implementation, so account selection, browser opening, cancellation, and local/remote sign-out behavior stay consistent.
+- Reusing a saved ChatGPT registration now prefers the account currently signed in, or the most recently saved account after sign-out, instead of always reusing the first saved registration. This prevents **Sign in again** from switching back to an older saved account when several accounts exist.
+- Switching accounts now warns when revocation of the previous account session could not be confirmed, in both command output and the settings page.
+
 ## [0.1.5] - 2026-12-15
 
 ### Fixed

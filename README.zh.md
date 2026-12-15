@@ -15,7 +15,7 @@
 ## 使用条件
 
 - OpenAI 官方说明：ChatGPT plan usage 面向**合格的 ChatGPT Plus / Pro 用户**，适用于开源、本地运行的应用。不符合资格的账号（例如 ChatGPT Free）在登录的换码阶段就会被拒绝（`invalid_grant`）。
-- 兼容性：DSH **0.3.0-rc.1 至 0.3.x**（`engines.dsh` `>=0.3.0-rc.1 <0.4.0-0`，`@deepseek-ai/cordis ~4.2.0`，`@deepseek-ai/schemastery ~3.20.0`）；Node.js ≥ 22（DSH 0.3 本身要求 Node.js 24.22.3+ 或 26.13.1+）。已针对 DSH 0.3.0-rc.2 SDK 完成类型检查和测试。DSH SDK 仍是预发布版本，次版本之间可能存在不兼容变更，因此范围止于 0.4.0 之前，DSH 每次次版本升级后都会发布对应的插件版本。
+- 兼容性：DSH **0.3.0-rc.2 至 0.3.x**（`engines.dsh` `>=0.3.0-rc.2 <0.4.0-0`，`@deepseek-ai/cordis ~4.2.0`，`@deepseek-ai/schemastery ~3.20.0`）；Node.js ≥ 22（DSH 0.3 本身要求 Node.js 24.22.3+ 或 26.13.1+）。已针对 DSH 0.3.0-rc.2 SDK 完成类型检查和测试。DSH SDK 仍是预发布版本，次版本之间可能存在不兼容变更，因此范围止于 0.4.0 之前，DSH 每次次版本升级后都会发布对应的插件版本。
 - Plus 用户的 5 小时用量上限在所有使用 ChatGPT plan 的应用间共享。用量与授权管理：<https://chatgpt.com/settings/usage>。
 
 ## 安装
@@ -53,15 +53,21 @@ DSH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" 
 
 OpenAI 端点**不可配置**（防止 token 被发往其他地址）。
 
+## 设置页
+
+在 DSH Web 界面打开 **设置 → OpenAI SIWC**。页面会显示当前 ChatGPT 账号、是否已授予套餐用量权限，以及最近一次登录失败或模型列表错误。你可以在这里使用 **使用 ChatGPT 登录**、**重新登录**、**使用其他账号**（等同于 `/siwc login new`），或在确认后 **退出登录**。**重新登录** 会复用当前已登录账号的已保存注册；退出后，默认登录会复用最近一次保存的账号。**使用其他账号** 会注册另一个 ChatGPT 账号，而不是复用已保存的注册。
+
+**套餐额度** 卡片会明确显示 **不可用**。OpenAI 目前只对 SIWC 开放 `/v1/models` 和 `/v1/responses` 两个公开接口，没有提供受支持的方式来读取 ChatGPT 套餐的剩余额度或重置时间。此页面不会调用未公开的 ChatGPT 后端接口、借用其他应用的 Codex 凭据，也不会估算数字。点击 **在 ChatGPT 中查看用量** 可打开官方用量页。支持的接口约定和用量上限错误请见 OpenAI 的[模型与推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)与[错误与恢复](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery)文档。
+
 ## 登录
 
-DSH 0.2.1 的设置页面还没有给第三方授权流程提供入口，所以登录通过斜杠命令完成：
+主要入口是 **设置 → OpenAI SIWC**。从页面登录会打开**系统浏览器**，并在回调完成后更新页面。
 
-1. 在**会话中**执行 `/siwc login`（如需添加另一个 ChatGPT 账号，执行 `/siwc login new`）。DSH 首页的空白输入框不会显示命令输出，请在已有会话中执行。
+1. 打开 **设置 → OpenAI SIWC**，点击 **使用 ChatGPT 登录**。如果已经登录，可以使用 **重新登录** 或 **使用其他账号**（对应 `/siwc login new`）。
 2. 插件会打开**系统浏览器**（官方要求）。在浏览器中登录 ChatGPT，确认 agent 名称（"DSH OpenAI SIWC"），并**允许使用 ChatGPT plan**。
-3. 浏览器回到 `http://127.0.0.1:<随机端口>/auth/callback`，显示 "Sign-in finished" 后即可关闭；命令会输出 "Signed in to ChatGPT as …"。
+3. 浏览器回到 `http://127.0.0.1:<随机端口>/auth/callback`，显示 "Sign-in finished" 后即可关闭；设置页会更新为 **已登录** 并显示账号邮箱。
 
-授权链接只交给浏览器，不会出现在命令输出或会话日志中。如果没有授予 plan usage 权限，插件会保留登录状态，但推理请求会报 `SIWC_PLAN_USAGE_DISABLED`。重新登录并允许即可。
+同一个流程也可以通过斜杠命令使用：在**会话中**执行 `/siwc login`（或 `/siwc login new`）。DSH 首页的空白输入框不会显示命令输出。授权链接只交给浏览器，不会出现在设置页、命令输出或会话日志中。如果没有授予 plan usage 权限，插件会保留登录状态，但推理请求会报 `SIWC_PLAN_USAGE_DISABLED`。重新登录并允许即可。
 
 ## 使用
 
@@ -86,9 +92,7 @@ DSH 0.2.1 的设置页面还没有给第三方授权流程提供入口，所以�
 
 ## 登出
 
-```
-/siwc logout
-```
+在 **设置 → OpenAI SIWC** 点击 **退出登录** 并确认页面内的提示，或在会话中执行 `/siwc logout`。
 
 依次执行：停止使用 token → 向 OpenAI 撤销 refresh token（失败时重试）→ 删除本地 token。已注册的 client_id 和本机 host id 会保留，下次登录时复用。如果撤销未能确认，插件会明确提示，此时可以在 ChatGPT 设置中手动断开该 app。
 
@@ -113,8 +117,8 @@ DSH 0.2.1 的设置页面还没有给第三方授权流程提供入口，所以�
 
 | 现象 / 错误码 | 原因与处理 |
 |---|---|
-| `MISSING_CREDENTIAL` | 未登录。执行 `/siwc login` |
-| `SIWC_PLAN_USAGE_DISABLED` | 登录时没有授予 plan usage。执行 `/siwc login` 并允许 |
+| `MISSING_CREDENTIAL` | 未登录。在 **设置 → OpenAI SIWC** 点击 **使用 ChatGPT 登录**，或执行 `/siwc login` |
+| `SIWC_PLAN_USAGE_DISABLED` | 登录时没有授予 plan usage。请在设置页重新登录，或执行 `/siwc login` 并允许 |
 | 登录报 `invalid_grant` | 最常见的原因是账号不是 Plus/Pro（Free 账号会在换码这一步被拒绝）。升级后重新执行 `/siwc login`，插件会复用已保留的 client ID |
 | "Could not open the system browser" | 插件无法启动系统浏览器（例如在无图形界面的环境中）；本插件只支持在本机运行 |
 | 登录报 "declined in the browser" | 在浏览器中拒绝了授权。可以重新登录并允许，或改用其他 provider（例如你自己的 API key） |
@@ -142,6 +146,8 @@ pnpm pack:verify # 打包并输出 SHA-256，用于校验构建产物
 
 从源码安装到 DSH：`"$DSH" plugin --profile <profile> add "file:/绝对路径/hackforjoy-dsh-openai-siwc-<版本>.tgz"`。版本号不变时重新安装，需要先 `remove` 再 `add`。
 
+设置页是包根目录的 `client.js`，是供 DSH 已安装 Client 模块加载器直接使用的浏览器 JavaScript，无需打包；它调用的 Host 操作位于 `src/remote.ts`。
+
 集成测试会挂载真实的 `@deepseek-ai/dsh-llm`、`dsh-authorization`、`dsh-credentials-local`、`dsh-attachment-local`（全部写在临时目录），并对接 `tests/helpers/mock-openai.ts`。这个 mock 严格实现官方协议：校验 PKCE，强制 `redirect_uri`/`resource`/`client_id` 一致，refresh token 轮换并拒绝重用，拒绝禁用字段，并模拟线上实测到的行为（SSE 不带 `Content-Type`、`x-oai-request-id`）。测试会把 `DSH_HOME` 指向临时目录，绝不触碰真实的 `~/.dsh`。
 
 每个 [GitHub Release](https://github.com/HackForJoy/dsh-openai-siwc/releases) 都附带与 npm 完全相同的 tarball 及 `SHA256SUMS`（用 `sha256sum -c SHA256SUMS` 校验）。从 0.1.1 起，npm 版本由 GitHub Actions 通过 npm Trusted Publishing 发布并附带 provenance，可以追溯到构建它的提交和工作流运行；0.1.0 为手动发布，没有 provenance。
@@ -152,6 +158,7 @@ pnpm pack:verify # 打包并输出 SHA-256，用于校验构建产物
 
 - **真实环境验收（DSH 0.2.1-rc.3，具备资格的 ChatGPT 账号）**：登录、退出后再次登录、模型列表、流式文本、多轮对话、工具调用往返、令牌刷新与轮换、推理强度、图片输入、登出与远程撤销均已通过；日志与会话文件中没有 token。
 - **DSH 0.3.0-rc.2 兼容性**：已通过 0.3.0-rc.2 SDK 的类型检查和测试；在 Windows 上只有原有的“凭据文件仅属主可读”断言失败，该断言在 Windows 上无法成立。未在 0.3.0 上重新进行真实服务验收。
+- **DSH 0.3.0-rc.2 的设置页**：已安装的 Client 注册了 **设置 → OpenAI SIWC** 及其导航图标。Host 操作通过集成测试，覆盖登录、保存账号的选择、取消、登出、额度不可用状态、远程撤销未确认的警告和不泄露 token，其中包含通过真实 Host Gateway 调用本地 mock OpenAI 服务的测试。未在当前环境中完成浏览器级视觉复核，也未从设置页向真实 OpenAI 服务做端到端登录。
 - 尚未在真实环境验证：`/siwc login new` 添加第二个账号、`IMAGE_OFFLOAD_REQUIRED` 的真实触发（服务端的图片上限未公布）。
 - 官方文档未明确、通过真实环境确认的事项见 [`docs/research/openai-siwc-protocol.md` §16](docs/research/openai-siwc-protocol.md)。
 - 只支持单个活动账号（可以保存多个账号并在登录时选择）。
