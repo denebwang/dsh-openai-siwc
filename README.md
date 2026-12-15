@@ -47,9 +47,14 @@ Override by id in the profile's `cordis.patch.yml`:
     models:
       some-model-slug:
         contextWindow: 200000        # per-model override
+    hiddenModels:
+      - model-slug-to-hide
+      - another-model-slug         # exact model ids; changes apply live
     streamIdleTimeoutMs: 300000      # longest silence tolerated on an open stream
     maxRequestImageBytes: 20971520   # base64 image budget per request; DSH offloads the oldest images beyond it
 ```
+
+`hiddenModels` is a live list of exact model ids to omit from the catalog this provider advertises to DSH. Hidden models are no longer offered for new selection in the DSH model picker. DSH preserves an already-selected model when its catalog entry disappears, so an existing session that already uses a hidden model can keep sending with it; hiding is a visibility filter, not a hard request block. Core resolution and streaming also still accept an exact id from a non-GUI caller. Matching is exact after trimming whitespace, not a wildcard; `/siwc models` shows the full account catalog and marks hidden entries. Changes through this config or the Plugins page apply without restarting the plugin and announce the updated catalog. The settings page below edits the same list.
 
 The OpenAI endpoints are **not configurable**, so a tampered configuration cannot send tokens elsewhere.
 
@@ -58,6 +63,8 @@ The OpenAI endpoints are **not configurable**, so a tampered configuration canno
 Open **Settings → OpenAI SIWC** in the DSH Web GUI. The page shows the current ChatGPT account, whether plan usage was granted, and any last sign-in or model-list error. From there you can **Sign in with ChatGPT**, **Sign in again**, **Use another account** (equivalent to `/siwc login new`), or **Sign out** after confirming. **Sign in again** reuses the saved registration of the account currently signed in; when signed out, the default sign-in reuses the most recently saved account. **Use another account** registers another ChatGPT account instead of reusing a saved registration.
 
 The **Plan balance** card shows **Unavailable** on purpose. OpenAI's SIWC contract currently exposes only the public `/v1/models` and `/v1/responses` endpoints; it provides no supported way to read a remaining ChatGPT plan balance or reset time from these sign-ins. This page does not call undocumented ChatGPT backend endpoints, borrow another app's Codex credentials, or estimate a number. Use **View usage in ChatGPT** to open the official usage page. See OpenAI's [models and inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) and [errors and recovery](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery) documentation for the supported contract and usage-limit errors.
+
+The **Model filter** card lists the models returned by the signed-in account's `/v1/models`, including models already hidden, with a **Hide** checkbox for each. Choose **Save filter** to persist the selection through DSH's ConfigEditor to the plugin's `hiddenModels` setting; **Reset** discards unsaved changes. Configured hidden ids that are not in the current account's catalog are listed separately so they can be shown again. Saving announces the updated catalog to DSH and does not restart the plugin. If this profile does not expose plugin configuration editing, the card is read-only; signed out, it shows a sign-in hint and any saved hidden ids.
 
 ## Sign in
 
@@ -71,12 +78,12 @@ The same flow is available from a slash command: run `/siwc login` (or `/siwc lo
 
 ## Usage
 
-- Pick a model under **ChatGPT plan (Sign in with ChatGPT)** in the model picker. The list comes from your account's `GET /v1/models` (only `visibility: "list"` entries) and refreshes when you switch accounts.
+- Pick a model under **ChatGPT plan (Sign in with ChatGPT)** in the model picker. The list comes from your account's `GET /v1/models` (only `visibility: "list"` entries), minus models hidden by **Settings → OpenAI SIWC → Model filter** or `hiddenModels`, and refreshes when you switch accounts.
 - Supported: text, streaming, multi-turn conversations, tool calls (wrapped in a namespace named `dsh`, as the docs require), image input, and reasoning effort. Model capabilities — input types, context window, reasoning levels — come from the account's model catalog; nothing is guessed.
 - Slash commands (when DSH mounts the commands service):
   - `/siwc login [new]` — sign in (see above);
   - `/siwc status` — sign-in state, plan usage, granted scopes, token lifetime, the last sign-in failure and model-list error (never any token);
-  - `/siwc models` — fetch the current account's model list;
+  - `/siwc models` — fetch the current account's model list; entries hidden from the DSH model picker are marked;
   - `/siwc logout` — sign out (see below).
 
 ### Differences from other providers
@@ -158,7 +165,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute and [CHANGELOG.md](CHANGELO
 
 - **Verified against the real service (DSH 0.2.1-rc.3, an eligible ChatGPT account)**: sign-in, sign-in again after logout, model list, streaming text, multi-turn, tool-call round trips, token refresh and rotation, reasoning effort, image input, logout with remote revocation; no tokens in logs or session files.
 - **DSH 0.3.0-rc.2 compatibility**: typechecked and tested against the 0.3.0-rc.2 SDK. The only failing test on Windows is the pre-existing owner-only credential-mode assertion, which cannot pass on that platform. Live-service verification was not repeated on 0.3.0.
-- **Settings page on DSH 0.3.0-rc.2**: the installed Client registers **Settings → OpenAI SIWC** and its navigation icon. The Host operations pass integration tests for sign-in, saved-account selection, cancellation, sign-out, the quota-unavailable state, the unconfirmed-revocation warning, and non-disclosure of tokens, including calls through the real Host Gateway against the local mock OpenAI server. Browser-level visual review and an end-to-end sign-in from the page against the real OpenAI service were not performed in this environment.
+- **Settings page and model filter on DSH 0.3.0-rc.2**: the installed Client registers **Settings → OpenAI SIWC** and its navigation icon. The Host operations pass integration tests for sign-in, saved-account selection, cancellation, sign-out, the quota-unavailable state, the unconfirmed-revocation warning, model-filter reads and saves, and non-disclosure of tokens, including calls through the real Host Gateway against the local mock OpenAI server. A Client contract test validates all five Remote descriptors with the real Typert registry. The page was opened in the running desktop profile and visually checked in the dark theme: the model filter listed the account's live models; toggling **Hide** enabled **Save filter** and showed the unsaved hint; saving showed the success notice and persisted the hidden id to the profile's `hiddenModels` through ConfigEditor; and showing the model again and saving restored an empty hidden list. Omission from the composer's model picker was not separately observed, and light theme, screen-reader navigation, and an end-to-end real OpenAI sign-in from the page were not exercised in this environment.
 - Not yet verified against the real service: adding a second account with `/siwc login new`; a real `IMAGE_OFFLOAD_REQUIRED` (the server's image limit is unpublished).
 - Behavior the official docs leave open, as observed on the real service: [`docs/research/openai-siwc-protocol.md` §16](docs/research/openai-siwc-protocol.md).
 - One active account at a time (several can be saved and chosen at sign-in).

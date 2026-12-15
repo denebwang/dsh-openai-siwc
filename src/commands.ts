@@ -194,10 +194,13 @@ export function createSiwcCommand(session: SiwcSession, adapter: SiwcAdapter, lo
           case 'models': {
             adapter.invalidateCatalog()
             const models = await adapter.fetchCatalog(signal)
+            const hidden = new Set(adapter.hiddenModelSlugs())
             return {
               kind: 'success',
               text: models.length
-                ? `Models available to this ChatGPT account (provider "openai-siwc"):\n${models.map((m) => `- ${m.slug} — ${m.displayName}`).join('\n')}`
+                ? `Models available to this ChatGPT account (provider "openai-siwc"):\n${models.map((m) =>
+                    `- ${m.slug} — ${m.displayName}${hidden.has(m.slug) ? ' (hidden from the DSH model picker)' : ''}`,
+                  ).join('\n')}`
                 : 'The model list for this ChatGPT account is empty.',
             }
           }

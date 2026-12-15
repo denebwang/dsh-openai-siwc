@@ -13,6 +13,7 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { SiwcAdapter } from './adapter.ts'
 import type { OpenBrowser } from './browser.ts'
 import { readStatusFacts, runLogin } from './commands.ts'
+import { normalizeHiddenModels, type ModelFilterController } from './model-filter.ts'
 import { USAGE_SETTINGS_URL } from './protocol.ts'
 import { redact } from './redact.ts'
 import type { SiwcSession } from './session.ts'
@@ -56,12 +57,36 @@ export type SiwcUiLogoutResult =
   | { status: 'signed-out'; hadSession: boolean; revoked: boolean }
   | { status: 'error'; message: string }
 
+export interface SiwcUiModelFilterModel {
+  id: string
+  name: string
+  hidden: boolean
+}
+
+/** Filter state for the page's model visibility controls; contains no secrets. */
+export interface SiwcUiModelFilterState {
+  signedIn: boolean
+  /** True only when the account catalog was fetched successfully in this read. */
+  catalogLoaded: boolean
+  editable: boolean
+  hiddenModels: string[]
+  models: SiwcUiModelFilterModel[]
+  catalogError?: string
+}
+
+export type SiwcUiModelFilterResult =
+  | { status: 'saved'; hiddenModels: string[] }
+  | { status: 'error'; message: string }
+
 export interface SiwcRemoteDeps {
   session: SiwcSession
   adapter: SiwcAdapter
   authorization: () => AuthorizationService
   openBrowser: OpenBrowser
   authorizeUrl: string
+  modelFilter: ModelFilterController
+  /** Announce that the advertised DSH catalog changed after a filter edit. */
+  onModelsUpdated: () => void
 }
 
 function messageOf(error: unknown): string {
@@ -110,6 +135,69 @@ export class SiwcUiRemote extends TypertRemoteService {
       quota: { available: false, reason: 'unsupported' },
       usageUrl: USAGE_SETTINGS_URL,
     }
+  }
+
+  private async readModelFilter(): Promise<SiwcUiModelFilterState> {
+    const hiddenModels = normalizeHiddenModels(this.deps.modelFilter.current())
+    const hidden = new Set(hiddenModels)
+    const signedIn = (await this.deps.session.current()) !== undefined
+    let catalogLoaded = false
+    let models: SiwcUiModelFilterModel[] = []
+    let catalogError: string | undefined
+    if (signedIn) {
+      try {
+        models = (await this.deps.adapter.fetchCatalog()).map((model) => ({
+          id: model.slug,
+          name: model.displayName,
+          hidden: hidden.has(model.slug),
+        }))
+        catalogLoaded = true
+      } catch (error) {
+        catalogError = messageOf(error)
+      }
+    }
+    return {
+      signedIn,
+      catalogLoaded,
+      editable: this.deps.modelFilter.editable(),
+      hiddenModels,
+      models,
+      ...(catalogError === undefined ? {} : { catalogError }),
+    }
+  }
+
+  async getModelFilter(): Promise<SiwcUiModelFilterState> {
+    return this.readModelFilter()
+  }
+
+  /**
+   * Replace the saved hidden-slug list. The filter is volatile plugin Config,
+   * edited through the Host ConfigEditor; the adapter reads the live list for
+   * every catalog listing, and this method announces the change to DSH.
+   */
+  async setHiddenModels(hiddenModels: string[]): Promise<SiwcUiModelFilterResult> {
+    if (!Array.isArray(hiddenModels) || hiddenModels.some((slug) => typeof slug !== 'string')) {
+      return { status: 'error', message: 'The hidden model list must be an array of model slugs.' }
+    }
+    const normalized = normalizeHiddenModels(hiddenModels)
+    try {
+      if (!this.deps.modelFilter.editable()) {
+        return {
+          status: 'error',
+          message: 'Model filtering cannot be saved in this profile because plugin configuration editing is unavailable.',
+        }
+      }
+      await this.deps.modelFilter.update(normalized)
+    } catch (error) {
+      return { status: 'error', message: messageOf(error) }
+    }
+    try {
+      this.deps.onModelsUpdated()
+    } catch {
+      // The configuration is already committed; a failed announcement must not
+      // turn a successful save into an error that prompts the user to retry.
+    }
+    return { status: 'saved', hiddenModels: normalized }
   }
 
   /**
@@ -165,5 +253,7 @@ export class SiwcUiRemote extends TypertRemoteService {
 }
 
 markRemote(SiwcUiRemote.prototype, 'getStatus')
+markRemote(SiwcUiRemote.prototype, 'getModelFilter')
+markRemote(SiwcUiRemote.prototype, 'setHiddenModels')
 markRemote(SiwcUiRemote.prototype, 'login')
 markRemote(SiwcUiRemote.prototype, 'logout')

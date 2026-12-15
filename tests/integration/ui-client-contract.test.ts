@@ -56,6 +56,8 @@ describe('settings Client module contract', () => {
       const slots: Array<{ name: string; id: string }> = []
       const calls = {
         getStatus: async () => ({ ok: true, value: {} }),
+        getModelFilter: async () => ({ ok: true, value: {} }),
+        setHiddenModels: async () => ({ ok: true, value: {} }),
         login: async () => ({ ok: true, value: {} }),
         logout: async () => ({ ok: true, value: {} }),
       }
@@ -100,9 +102,11 @@ describe('settings Client module contract', () => {
         const unmount = registryCtx.typert.remotes.register(contribution!)
         const descriptors: readonly InvocationDescriptor[] = registryCtx.typert.remotes.list()
         expect(descriptors.map(descriptor => `${descriptor.namespace}/${descriptor.method}`).sort()).toEqual([
+          'openaiSiwc/getModelFilter',
           'openaiSiwc/getStatus',
           'openaiSiwc/login',
           'openaiSiwc/logout',
+          'openaiSiwc/setHiddenModels',
         ])
         const login = descriptors.find(descriptor => descriptor.method === 'login')!
         expect(login.cancellation).toEqual({ parameter: 'signal' })
@@ -111,6 +115,18 @@ describe('settings Client module contract', () => {
         const schema = codec.create() as unknown as { safeParse(value: unknown): { success: boolean; data?: unknown } }
         expect(schema.safeParse(false)).toEqual({ success: true, data: false })
         expect(schema.safeParse('false').success).toBe(false)
+        const setter = descriptors.find(descriptor => descriptor.method === 'setHiddenModels')!
+        const hiddenCodec = setter.parameters[0]!.codec
+        if (hiddenCodec.mode !== 'strict') throw new Error('expected a strict hidden-model array codec')
+        const hiddenSchema = hiddenCodec.create() as unknown as {
+          safeParse(value: unknown): { success: boolean; data?: unknown }
+        }
+        expect(hiddenSchema.safeParse(['model-a', 'model-b'])).toEqual({
+          success: true,
+          data: ['model-a', 'model-b'],
+        })
+        expect(hiddenSchema.safeParse('model-a').success).toBe(false)
+        expect(hiddenSchema.safeParse(['model-a', 7]).success).toBe(false)
         unmount()
       } finally {
         await registryCtx.fiber.dispose()

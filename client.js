@@ -73,6 +73,24 @@ window.__ModuleLoader__.load({
       usageLink: 'View usage in ChatGPT',
       lastSignInError: 'Last sign-in error',
       catalogError: 'Model list error',
+      modelFilterGroup: 'Model filter',
+      modelFilterDescription: 'Choose which models from this ChatGPT account appear in the DSH model picker. Hidden models stay saved and can be shown again at any time; saving updates the picker without restarting DSH.',
+      modelFilterLoading: 'Reading models…',
+      modelFilterLoadError: 'Could not read the model filter.',
+      modelFilterCatalogError: 'Could not read this account’s model list.',
+      modelFilterSignIn: 'Sign in to load the models offered by this ChatGPT account.',
+      modelFilterEmpty: 'This account currently offers no models to this plugin.',
+      modelFilterNotEditable: 'Model filtering is read-only in this profile because plugin configuration editing is unavailable. Set hiddenModels in this plugin’s profile configuration to change it.',
+      modelFilterUnlistedTitle: 'Hidden IDs not in the account’s current model list',
+      modelFilterSavedHiddenTitle: 'Saved hidden IDs',
+      modelFilterHide: 'Hide',
+      modelFilterShow: 'Show',
+      modelFilterSave: 'Save filter',
+      modelFilterReset: 'Reset',
+      modelFilterSaving: 'Saving model filter…',
+      modelFilterSaved: 'Model filter saved. The DSH model picker now uses the updated list.',
+      modelFilterSaveFailed: 'Could not save the model filter.',
+      modelFilterUnsaved: 'Unsaved changes.',
     };
 
     const ZH = {
@@ -123,13 +141,32 @@ window.__ModuleLoader__.load({
       usageLink: '在 ChatGPT 中查看用量',
       lastSignInError: '上次登录错误',
       catalogError: '模型列表错误',
+      modelFilterGroup: '模型过滤',
+      modelFilterDescription: '选择此 ChatGPT 账号中的哪些模型出现在 DSH 模型选择器中。隐藏的模型仍会保存，可随时重新显示；保存后无需重启 DSH，模型选择器会更新。',
+      modelFilterLoading: '正在读取模型…',
+      modelFilterLoadError: '无法读取模型过滤设置。',
+      modelFilterCatalogError: '无法读取此账号的模型列表。',
+      modelFilterSignIn: '登录后即可读取此 ChatGPT 账号提供的模型。',
+      modelFilterEmpty: '此账号目前没有向该插件提供模型。',
+      modelFilterNotEditable: '当前配置不支持在此页保存模型过滤设置，因为无法编辑插件配置。请在此插件的 profile 配置中设置 hiddenModels 以修改隐藏的模型。',
+      modelFilterUnlistedTitle: '已隐藏但不在账号当前模型列表中的模型 ID',
+      modelFilterSavedHiddenTitle: '已保存的隐藏模型 ID',
+      modelFilterHide: '隐藏',
+      modelFilterShow: '显示',
+      modelFilterSave: '保存过滤设置',
+      modelFilterReset: '重置',
+      modelFilterSaving: '正在保存模型过滤设置…',
+      modelFilterSaved: '模型过滤设置已保存。DSH 模型选择器已使用更新后的列表。',
+      modelFilterSaveFailed: '无法保存模型过滤设置。',
+      modelFilterUnsaved: '有未保存的更改。',
     };
 
     /**
      * The Client Gateway requires every parameter to declare a strict codec,
      * and the Typert registry requires strict codecs to carry a type symbol
-     * and a create() factory. This page sends one boolean; the Host validates
-     * the value and remains the authority for every business argument.
+     * and a create() factory. This page sends one boolean and one list of
+     * model slugs; the Host validates the values and remains the authority
+     * for every business argument.
      */
     const BOOLEAN_CODEC = {
       mode: 'strict',
@@ -149,6 +186,25 @@ window.__ModuleLoader__.load({
       },
     };
 
+    const STRING_ARRAY_CODEC = {
+      mode: 'strict',
+      typeSymbol: 'string[]',
+      create() {
+        const accepts = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string');
+        return {
+          parse(value) {
+            if (!accepts(value)) throw new TypeError('openai-siwc: expected an array of strings');
+            return value;
+          },
+          safeParse(value) {
+            return accepts(value)
+              ? { success: true, data: value }
+              : { success: false, error: new TypeError('openai-siwc: expected an array of strings') };
+          },
+        };
+      },
+    };
+
     /**
      * Minimal client-side descriptors for the Host Service in src/remote.ts.
      * Both sides speak plain JSON and the Host applies source-mode dispatch.
@@ -163,6 +219,15 @@ window.__ModuleLoader__.load({
           service: REMOTE_NAMESPACE,
           namespace: REMOTE_NAMESPACE,
           method: 'getStatus',
+          invocation: { kind: 'direct' },
+          parameters: [],
+          result: { mode: 'src-json' },
+        },
+        {
+          id: `${PACKAGE_ID}#${REMOTE_NAMESPACE}/getModelFilter`,
+          service: REMOTE_NAMESPACE,
+          namespace: REMOTE_NAMESPACE,
+          method: 'getModelFilter',
           invocation: { kind: 'direct' },
           parameters: [],
           result: { mode: 'src-json' },
@@ -192,6 +257,23 @@ window.__ModuleLoader__.load({
           method: 'logout',
           invocation: { kind: 'direct' },
           parameters: [],
+          result: { mode: 'src-json' },
+        },
+        {
+          id: `${PACKAGE_ID}#${REMOTE_NAMESPACE}/setHiddenModels`,
+          service: REMOTE_NAMESPACE,
+          namespace: REMOTE_NAMESPACE,
+          method: 'setHiddenModels',
+          invocation: { kind: 'direct' },
+          parameters: [
+            {
+              name: 'hiddenModels',
+              wire: 'hiddenModels',
+              source: 'json',
+              codec: STRING_ARRAY_CODEC,
+              strictCodec: STRING_ARRAY_CODEC,
+            },
+          ],
           result: { mode: 'src-json' },
         },
       ],
@@ -326,6 +408,144 @@ window.__ModuleLoader__.load({
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
+}
+.siwc-filter-description {
+  margin: 0;
+  padding: 14px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+.siwc-filter-hint {
+  padding: 12px 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+.siwc-filter-status {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  min-width: 0;
+}
+.siwc-filter-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0 0;
+  min-width: 0;
+}
+.siwc-filter-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+  min-width: 0;
+}
+.siwc-filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  min-width: 0;
+}
+.siwc-filter-row + .siwc-filter-row {
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+}
+.siwc-filter-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.siwc-filter-name {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+.siwc-filter-slug {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+.siwc-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  min-height: 32px;
+  padding: 5px 0 5px 8px;
+  cursor: pointer;
+}
+.siwc-filter-toggle-disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.siwc-filter-checkbox {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: var(--dsw-alias-brand-primary);
+}
+.siwc-filter-checkbox:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+.siwc-filter-checkbox:disabled {
+  cursor: default;
+}
+.siwc-filter-unlisted {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+  min-width: 0;
+}
+.siwc-filter-unlisted-title {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+.siwc-filter-unlisted-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+.siwc-filter-unlisted-row .siwc-filter-slug {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.siwc-filter-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+  min-width: 0;
+}
+.siwc-filter-actions .siwc-hint {
+  margin-top: 0;
 }
 .siwc-button {
   display: inline-flex;
@@ -537,6 +757,11 @@ window.__ModuleLoader__.load({
       return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
     }
 
+    function sameMembers(left, right) {
+      const values = new Set(left);
+      return left.length === right.length && right.every((value) => values.has(value));
+    }
+
     function Alert({ tone = 'neutral', title, children, action }) {
       return h(
         'div',
@@ -625,6 +850,7 @@ window.__ModuleLoader__.load({
 
           const headingId = useId();
           const accountHeadingId = `${headingId}-account`;
+          const modelFilterHeadingId = `${headingId}-model-filter`;
           const quotaHeadingId = `${headingId}-quota`;
           const confirmTextId = `${headingId}-confirm-signout`;
           const alive = useRef(true);
@@ -636,6 +862,11 @@ window.__ModuleLoader__.load({
           const titleRef = useRef(null);
           const previousFocusState = useRef({ busy: false, confirming: false });
           const focusAfterActionRef = useRef('primary');
+          const filterFeedbackRef = useRef(null);
+          const filterPrimaryControlRef = useRef(null);
+          const previousFilterSaving = useRef(false);
+          const focusAfterFilterReset = useRef(false);
+          const filterLoadId = useRef(0);
 
           const [status, setStatus] = useState({
             loading: true,
@@ -647,6 +878,15 @@ window.__ModuleLoader__.load({
           const [loginCancelling, setLoginCancelling] = useState(false);
           const [logout, setLogout] = useState({ busy: false, confirming: false });
           const [notice, setNotice] = useState(null);
+          const [filter, setFilter] = useState({
+            loading: true,
+            data: null,
+            error: null,
+            saving: false,
+            saveError: null,
+            saved: false,
+          });
+          const [filterDraft, setFilterDraft] = useState([]);
 
           useEffect(() => {
             alive.current = true;
@@ -714,17 +954,89 @@ window.__ModuleLoader__.load({
             }
           }, [calls]);
 
+          const loadModelFilter = useCallback(async (options) => {
+            if (!calls) {
+              filterLoadId.current += 1;
+              if (alive.current) {
+                setFilter({
+                  loading: false,
+                  data: null,
+                  error: mountError,
+                  saving: false,
+                  saveError: null,
+                  saved: false,
+                });
+                setFilterDraft([]);
+              }
+              return;
+            }
+            const loadId = filterLoadId.current + 1;
+            filterLoadId.current = loadId;
+            const isCurrentLoad = () => alive.current && filterLoadId.current === loadId;
+            if (options && options.invalidateData === true) setFilterDraft([]);
+            setFilter((previous) => ({
+              ...previous,
+              ...(options && options.invalidateData === true ? { data: null } : {}),
+              loading: true,
+              error: null,
+              saveError: null,
+              saved: false,
+            }));
+
+            let result;
+            try {
+              result = await calls.getModelFilter();
+            } catch (error) {
+              if (!isCurrentLoad()) return;
+              setFilter((previous) => ({
+                ...previous,
+                loading: false,
+                error: errorMessage(error) || t('unknownError'),
+              }));
+              return;
+            }
+            if (!isCurrentLoad()) return;
+            if (
+              !result ||
+              result.ok !== true ||
+              !result.value ||
+              typeof result.value !== 'object' ||
+              !Array.isArray(result.value.hiddenModels) ||
+              !Array.isArray(result.value.models)
+            ) {
+              const detail = result && result.ok === false ? errorMessage(result.error) : '';
+              setFilter((previous) => ({
+                ...previous,
+                loading: false,
+                error: detail || t('unknownError'),
+              }));
+              return;
+            }
+            const hiddenModels = result.value.hiddenModels.filter((slug) => typeof slug === 'string');
+            setFilter({
+              loading: false,
+              data: { ...result.value, hiddenModels },
+              error: null,
+              saving: false,
+              saveError: null,
+              saved: false,
+            });
+            setFilterDraft(hiddenModels);
+          }, [calls]);
+
           useEffect(() => {
             void loadStatus();
-          }, [loadStatus]);
+            void loadModelFilter();
+          }, [loadStatus, loadModelFilter]);
 
           const refresh = async () => {
             setNotice(null);
-            await loadStatus();
+            // Keep an unsaved draft intact while still refreshing account status.
+            await Promise.all([loadStatus(), filterDirty ? Promise.resolve() : loadModelFilter()]);
           };
 
           const startLogin = async (useNew) => {
-            if (!calls || status.loading || loginBusy || logout.busy || logout.confirming) return;
+            if (!calls || status.loading || loginBusy || logout.busy || logout.confirming || filter.saving) return;
             focusAfterActionRef.current = 'primary';
             setNotice(null);
             setLogout({ busy: false, confirming: false });
@@ -800,7 +1112,12 @@ window.__ModuleLoader__.load({
                 setLoginCancelling(false);
               }
             }
-            if (refreshAfter && alive.current) await loadStatus({ invalidateData: true });
+            if (refreshAfter && alive.current) {
+              await Promise.all([
+                loadStatus({ invalidateData: true }),
+                loadModelFilter({ invalidateData: true }),
+              ]);
+            }
           };
 
           const cancelLogin = () => {
@@ -810,7 +1127,7 @@ window.__ModuleLoader__.load({
           };
 
           const requestSignOut = () => {
-            if (!calls || status.loading || loginBusy || logout.busy) return;
+            if (!calls || status.loading || loginBusy || logout.busy || filter.saving) return;
             focusAfterActionRef.current = 'signOut';
             setNotice(null);
             setLogout({ busy: false, confirming: true });
@@ -821,7 +1138,7 @@ window.__ModuleLoader__.load({
           };
 
           const confirmSignOut = async () => {
-            if (!calls || status.loading || logout.busy) return;
+            if (!calls || status.loading || logout.busy || filter.saving) return;
             focusAfterActionRef.current = 'primary';
             setNotice(null);
             setLogout({ busy: true, confirming: false });
@@ -863,12 +1180,104 @@ window.__ModuleLoader__.load({
             } finally {
               if (alive.current) setLogout({ busy: false, confirming: false });
             }
-            if (refreshAfter && alive.current) await loadStatus({ invalidateData: true });
+            if (refreshAfter && alive.current) {
+              await Promise.all([
+                loadStatus({ invalidateData: true }),
+                loadModelFilter({ invalidateData: true }),
+              ]);
+            }
+          };
+
+          const toggleModelHidden = (slug, hide) => {
+            if (!filter.data || !filter.data.editable || filter.saving || filter.loading) return;
+            setFilterDraft((previous) => {
+              const next = previous.filter((value) => value !== slug);
+              if (hide) next.push(slug);
+              return next;
+            });
+            setFilter((previous) => ({ ...previous, saved: false, saveError: null }));
+          };
+
+          const showHiddenModel = (slug) => {
+            if (!filter.data || !filter.data.editable || filter.saving || filter.loading) return;
+            setFilterDraft((previous) => previous.filter((value) => value !== slug));
+            setFilter((previous) => ({ ...previous, saved: false, saveError: null }));
+          };
+
+          const resetModelFilter = () => {
+            if (!filter.data || filter.saving || filter.loading) return;
+            focusAfterFilterReset.current = true;
+            setFilterDraft(filter.data.hiddenModels.slice());
+            setFilter((previous) => ({ ...previous, saved: false, saveError: null }));
+          };
+
+          const saveModelFilter = async () => {
+            if (!calls || !filter.data || filter.saving || filter.loading || !filter.data.editable) return;
+            setFilter((previous) => ({ ...previous, saving: true, saved: false, saveError: null }));
+            let result;
+            try {
+              result = await calls.setHiddenModels(filterDraft.slice());
+            } catch (error) {
+              if (!alive.current) return;
+              setFilter((previous) => ({
+                ...previous,
+                saving: false,
+                saveError: errorMessage(error) || t('unknownError'),
+              }));
+              return;
+            }
+            if (!alive.current) return;
+            if (result && result.ok === true && result.value && typeof result.value === 'object') {
+              const value = result.value;
+              if (value.status === 'saved' && Array.isArray(value.hiddenModels)) {
+                const hiddenModels = value.hiddenModels.filter((slug) => typeof slug === 'string');
+                const hidden = new Set(hiddenModels);
+                const data = {
+                  ...filter.data,
+                  hiddenModels,
+                  models: filter.data.models.map((model) => ({ ...model, hidden: hidden.has(model.id) })),
+                };
+                setFilter({
+                  loading: false,
+                  data,
+                  error: null,
+                  saving: false,
+                  saveError: null,
+                  saved: true,
+                });
+                setFilterDraft(hiddenModels);
+                return;
+              }
+              if (value.status === 'error') {
+                setFilter((previous) => ({
+                  ...previous,
+                  saving: false,
+                  saveError: value.message || t('unknownError'),
+                }));
+                return;
+              }
+            }
+            const detail = result && result.ok === false ? errorMessage(result.error) : '';
+            setFilter((previous) => ({
+              ...previous,
+              saving: false,
+              saveError: detail || t('unknownError'),
+            }));
           };
 
           const data = status.data;
           const busy = loginBusy || logout.busy;
-          const refreshDisabled = status.loading || busy || logout.confirming || !calls;
+          const filterDirty = filter.data ? !sameMembers(filterDraft, filter.data.hiddenModels) : false;
+          const filterControlsDisabled =
+            !filter.data ||
+            !filter.data.editable ||
+            filter.loading ||
+            filter.saving ||
+            status.loading ||
+            loginBusy ||
+            logout.busy ||
+            logout.confirming;
+          const refreshDisabled = status.loading || busy || filter.loading || filter.saving || logout.confirming || !calls;
 
           // Move keyboard focus with the inline controls that replace a clicked
           // action, and return it to a stable control when the action settles.
@@ -898,6 +1307,24 @@ window.__ModuleLoader__.load({
               (target || titleRef.current)?.focus();
             }
           }, [busy, logout.confirming, loginBusy]);
+
+          // Saving disables the action that started it; put focus on the
+          // resulting notice (or error) instead of dropping it to the page.
+          useEffect(() => {
+            const wasSaving = previousFilterSaving.current;
+            previousFilterSaving.current = filter.saving;
+            if (wasSaving && !filter.saving && (filter.saved || filter.saveError)) {
+              (filterFeedbackRef.current || filterPrimaryControlRef.current)?.focus();
+            }
+          }, [filter.saving, filter.saved, filter.saveError]);
+
+          // Reset disables itself once the draft is clean again; focus the
+          // first remaining filter control so keyboard navigation continues.
+          useEffect(() => {
+            if (!focusAfterFilterReset.current) return;
+            focusAfterFilterReset.current = false;
+            filterPrimaryControlRef.current?.focus();
+          }, [filterDraft]);
 
           let initialNode = null;
           if (!data && status.loading) {
@@ -1081,7 +1508,7 @@ window.__ModuleLoader__.load({
                     type: 'button',
                     className: 'siwc-button siwc-button-primary',
                     onClick: () => void startLogin(false),
-                    disabled: status.loading,
+                    disabled: status.loading || filter.saving,
                     ref: primaryLoginRef,
                   },
                   t(data.signedIn ? 'signInAgain' : 'signIn'),
@@ -1092,7 +1519,7 @@ window.__ModuleLoader__.load({
                     type: 'button',
                     className: 'siwc-button',
                     onClick: () => void startLogin(true),
-                    disabled: status.loading,
+                    disabled: status.loading || filter.saving,
                   },
                   t('signInNew'),
                 ),
@@ -1103,7 +1530,7 @@ window.__ModuleLoader__.load({
                         type: 'button',
                         className: 'siwc-button siwc-button-danger',
                         onClick: requestSignOut,
-                        disabled: status.loading,
+                        disabled: status.loading || filter.saving,
                         ref: signOutRef,
                       },
                       t('signOut'),
@@ -1205,6 +1632,279 @@ window.__ModuleLoader__.load({
             );
           };
 
+          const renderModelFilterGroup = () => {
+            const heading = h('h3', { id: modelFilterHeadingId, className: 'siwc-group-title' }, t('modelFilterGroup'));
+
+            if (filter.loading && !filter.data) {
+              return h(
+                'section',
+                { className: 'siwc-group', 'aria-labelledby': modelFilterHeadingId },
+                heading,
+                h(
+                  'div',
+                  { className: 'siwc-card' },
+                  h(
+                    'div',
+                    { className: 'siwc-filter-status', role: 'status', 'aria-live': 'polite' },
+                    h('span', null, t('modelFilterLoading')),
+                    h(Progress, { label: t('modelFilterLoading') }),
+                  ),
+                ),
+              );
+            }
+
+            if (!filter.data) {
+              return h(
+                'section',
+                { className: 'siwc-group', 'aria-labelledby': modelFilterHeadingId },
+                heading,
+                h(
+                  'div',
+                  { className: 'siwc-card' },
+                  h(
+                    'div',
+                    { className: 'siwc-filter-feedback' },
+                    h(Alert, {
+                      tone: 'error',
+                      title: t('modelFilterLoadError'),
+                      children: filter.error || undefined,
+                      action: calls
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'siwc-button',
+                              onClick: () => void loadModelFilter(),
+                              disabled: filter.loading || filter.saving,
+                            },
+                            t('retry'),
+                          )
+                        : undefined,
+                    }),
+                  ),
+                ),
+              );
+            }
+
+            const info = filter.data;
+            const editable = info.editable === true;
+            const models = info.models.filter(
+              (model) => model && typeof model.id === 'string' && model.id.length > 0,
+            );
+            const hiddenDraft = new Set(filterDraft);
+            const catalogIds = new Set(models.map((model) => model.id));
+            const catalogLoaded = info.catalogLoaded === true;
+            const unlistedHidden = catalogLoaded ? filterDraft.filter((slug) => !catalogIds.has(slug)) : [];
+            const savedHidden = catalogLoaded ? unlistedHidden : filterDraft;
+            const retryButton = calls
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'siwc-button',
+                    onClick: () => void loadModelFilter(),
+                    disabled: filter.loading || filter.saving,
+                  },
+                  t('retry'),
+                )
+              : undefined;
+
+            const feedback = [];
+            if (!editable) {
+              feedback.push(
+                h(Alert, {
+                  key: 'filter-readonly',
+                  tone: 'warn',
+                  children: t('modelFilterNotEditable'),
+                }),
+              );
+            }
+            if (filter.saved) {
+              feedback.push(
+                h(Alert, {
+                  key: 'filter-saved',
+                  tone: 'success',
+                  children: t('modelFilterSaved'),
+                }),
+              );
+            }
+            if (filter.saveError) {
+              feedback.push(
+                h(Alert, {
+                  key: 'filter-save-error',
+                  tone: 'error',
+                  title: t('modelFilterSaveFailed'),
+                  children: filter.saveError,
+                }),
+              );
+            }
+            if (filter.error) {
+              feedback.push(
+                h(Alert, {
+                  key: 'filter-refresh-error',
+                  tone: 'error',
+                  title: t('modelFilterLoadError'),
+                  children: filter.error,
+                  action: retryButton,
+                }),
+              );
+            }
+            if (info.catalogError) {
+              feedback.push(
+                h(Alert, {
+                  key: 'filter-catalog-error',
+                  tone: 'error',
+                  title: t('modelFilterCatalogError'),
+                  children: info.catalogError,
+                  action: retryButton,
+                }),
+              );
+            }
+
+            const body = [
+              h('p', { className: 'siwc-filter-description' }, t('modelFilterDescription')),
+            ];
+            if (feedback.length) {
+              body.push(h('div', { className: 'siwc-filter-feedback', ref: filterFeedbackRef, tabIndex: -1 }, feedback));
+            }
+            if (filter.loading) {
+              body.push(
+                h(
+                  'div',
+                  { className: 'siwc-filter-status', role: 'status', 'aria-live': 'polite' },
+                  h('span', null, t('refreshing')),
+                  h(Progress, { label: t('refreshing') }),
+                ),
+              );
+            }
+            if (filter.saving) {
+              body.push(
+                h(
+                  'div',
+                  { className: 'siwc-filter-status', role: 'status', 'aria-live': 'polite' },
+                  h('span', null, t('modelFilterSaving')),
+                  h(Progress, { label: t('modelFilterSaving') }),
+                ),
+              );
+            }
+            if (!info.signedIn) {
+              body.push(h('div', { className: 'siwc-filter-hint' }, t('modelFilterSignIn')));
+            } else if (models.length === 0 && !info.catalogError) {
+              body.push(h('div', { className: 'siwc-filter-hint' }, t('modelFilterEmpty')));
+            }
+            if (models.length) {
+              body.push(
+                h(
+                  'div',
+                  { className: 'siwc-filter-list' },
+                  models.map((model, index) => {
+                    const hidden = hiddenDraft.has(model.id);
+                    const name = typeof model.name === 'string' && model.name ? model.name : model.id;
+                    const accessibleName = name === model.id ? name : `${name} (${model.id})`;
+                    return h(
+                      'div',
+                      { className: 'siwc-filter-row', key: model.id },
+                      h(
+                        'div',
+                        { className: 'siwc-filter-main' },
+                        h('span', { className: 'siwc-filter-name' }, name),
+                        h('span', { className: 'siwc-filter-slug' }, model.id),
+                      ),
+                      h(
+                        'label',
+                        {
+                          className: `siwc-filter-toggle${filterControlsDisabled ? ' siwc-filter-toggle-disabled' : ''}`,
+                        },
+                        h('input', {
+                          type: 'checkbox',
+                          className: 'siwc-filter-checkbox',
+                          ref: index === 0 ? filterPrimaryControlRef : undefined,
+                          checked: hidden,
+                          disabled: filterControlsDisabled,
+                          onChange: (event) => toggleModelHidden(model.id, event.target.checked),
+                          'aria-label': `${t('modelFilterHide')} ${accessibleName}`,
+                        }),
+                        h('span', null, t('modelFilterHide')),
+                      ),
+                    );
+                  }),
+                ),
+              );
+            }
+            if (savedHidden.length) {
+              body.push(
+                h(
+                  'div',
+                  { className: 'siwc-filter-unlisted' },
+                  h(
+                    'div',
+                    { className: 'siwc-filter-unlisted-title' },
+                    t(catalogLoaded ? 'modelFilterUnlistedTitle' : 'modelFilterSavedHiddenTitle'),
+                  ),
+                  savedHidden.map((slug, index) =>
+                    h(
+                      'div',
+                      { className: 'siwc-filter-unlisted-row', key: slug },
+                      h('span', { className: 'siwc-filter-slug' }, slug),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'siwc-button',
+                          ref: models.length === 0 && index === 0 ? filterPrimaryControlRef : undefined,
+                          onClick: () => showHiddenModel(slug),
+                          disabled: filterControlsDisabled,
+                          'aria-label': `${t('modelFilterShow')} ${slug}`,
+                        },
+                        t('modelFilterShow'),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+            if (editable) {
+              body.push(
+                h(
+                  'div',
+                  { className: 'siwc-filter-actions' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'siwc-button siwc-button-primary',
+                      onClick: () => void saveModelFilter(),
+                      disabled: filterControlsDisabled || !filterDirty,
+                    },
+                    filter.saving ? t('modelFilterSaving') : t('modelFilterSave'),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'siwc-button',
+                      onClick: resetModelFilter,
+                      disabled: filterControlsDisabled || !filterDirty,
+                    },
+                    t('modelFilterReset'),
+                  ),
+                  filterDirty ? h('span', { className: 'siwc-hint' }, t('modelFilterUnsaved')) : null,
+                ),
+              );
+            }
+
+            return h(
+              'section',
+              {
+                className: 'siwc-group',
+                'aria-labelledby': modelFilterHeadingId,
+                'aria-busy': filter.loading || filter.saving,
+              },
+              heading,
+              h('div', { className: 'siwc-card' }, ...body),
+            );
+          };
+
           const renderQuotaGroup = () => {
             const usageUrl =
               typeof data.usageUrl === 'string' && /^https:\/\/(?:[\w-]+\.)*chatgpt\.com\//i.test(data.usageUrl)
@@ -1254,7 +1954,7 @@ window.__ModuleLoader__.load({
               'div',
               {
                 className: 'siwc-settings',
-                'aria-busy': status.loading || busy,
+                'aria-busy': status.loading || busy || filter.loading || filter.saving,
               },
               h(
                 'div',
@@ -1280,6 +1980,7 @@ window.__ModuleLoader__.load({
               alerts.length ? h('div', { className: 'siwc-notices' }, alerts) : null,
               initialNode,
               data ? renderAccountGroup() : null,
+              calls && (filter.loading || filter.data || filter.error) ? renderModelFilterGroup() : null,
               data ? renderQuotaGroup() : null,
             ),
           );

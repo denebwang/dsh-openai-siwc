@@ -47,9 +47,14 @@ DSH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" 
     models:
       some-model-slug:
         contextWindow: 200000        # 按模型覆盖
+    hiddenModels:
+      - model-slug-to-hide
+      - another-model-slug         # 精确模型 ID；修改无需重启即可生效
     streamIdleTimeoutMs: 300000      # 流式响应允许的最长静默时间
     maxRequestImageBytes: 20971520   # 单个请求的 base64 图片上限，超出时由 DSH 卸载最早的图片
 ```
+
+`hiddenModels` 是一份实时生效的精确模型 ID 列表，这些模型会从此提供商向 DSH 广告的目录中移除。隐藏后，它们不再作为新选择出现在 DSH 模型选择器中。DSH 会在目录条目消失时保留已经选中的模型，因此现有会话若已使用某个隐藏模型，仍可继续用它发送；隐藏是可见性过滤，不是强制请求拦截。非 GUI 调用仍可按精确 ID 解析和推理。匹配在去除首尾空白后按精确值进行，不支持通配符；`/siwc models` 会显示完整账号目录并标记已被隐藏的条目。通过此配置或 Plugins 页面修改后无需重启插件即可生效，并会通知 DSH 更新模型目录。下方设置页编辑的是同一份列表。
 
 OpenAI 端点**不可配置**（防止 token 被发往其他地址）。
 
@@ -58,6 +63,8 @@ OpenAI 端点**不可配置**（防止 token 被发往其他地址）。
 在 DSH Web 界面打开 **设置 → OpenAI SIWC**。页面会显示当前 ChatGPT 账号、是否已授予套餐用量权限，以及最近一次登录失败或模型列表错误。你可以在这里使用 **使用 ChatGPT 登录**、**重新登录**、**使用其他账号**（等同于 `/siwc login new`），或在确认后 **退出登录**。**重新登录** 会复用当前已登录账号的已保存注册；退出后，默认登录会复用最近一次保存的账号。**使用其他账号** 会注册另一个 ChatGPT 账号，而不是复用已保存的注册。
 
 **套餐额度** 卡片会明确显示 **不可用**。OpenAI 目前只对 SIWC 开放 `/v1/models` 和 `/v1/responses` 两个公开接口，没有提供受支持的方式来读取 ChatGPT 套餐的剩余额度或重置时间。此页面不会调用未公开的 ChatGPT 后端接口、借用其他应用的 Codex 凭据，也不会估算数字。点击 **在 ChatGPT 中查看用量** 可打开官方用量页。支持的接口约定和用量上限错误请见 OpenAI 的[模型与推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)与[错误与恢复](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery)文档。
+
+**模型过滤** 卡片会列出当前已登录账号的 `/v1/models` 返回的模型（包括当前已隐藏的模型），每个模型有 **隐藏** 复选框。点击 **保存过滤设置** 会通过 DSH 的 ConfigEditor 把选择持久化到插件的 `hiddenModels` 设置；**重置** 会放弃未保存的更改。已配置但不在当前账号目录中的隐藏 ID 会单独列出，方便重新显示。保存后会通知 DSH 更新模型目录，无需重启插件。如果当前配置不提供插件配置编辑，此卡片为只读；未登录时会显示登录提示和已保存的隐藏 ID。
 
 ## 登录
 
@@ -71,12 +78,12 @@ OpenAI 端点**不可配置**（防止 token 被发往其他地址）。
 
 ## 使用
 
-- 在模型选择器中选择 **ChatGPT plan (Sign in with ChatGPT)** 下的模型。模型列表来自你账号的 `GET /v1/models`（只显示 `visibility: "list"` 的模型），换账号后会刷新。
+- 在模型选择器中选择 **ChatGPT plan (Sign in with ChatGPT)** 下的模型。模型列表来自你账号的 `GET /v1/models`（只显示 `visibility: "list"` 的模型），减去 **设置 → OpenAI SIWC → 模型过滤** 或 `hiddenModels` 隐藏的模型，换账号后会刷新。
 - 支持文本、流式输出、多轮对话、工具调用（工具被包进名为 `dsh` 的 namespace，这是官方要求）、图片输入和推理强度选择。模型能力（输入类型、上下文窗口、推理档位）都来自账号的模型目录，不做猜测。
 - 斜杠命令（需要 DSH 加载 commands 服务）：
   - `/siwc login [new]`：登录（见上文）；
   - `/siwc status`：登录状态、plan usage 状态、授予的 scope、token 剩余时间、最近一次登录失败和模型列表错误（不显示任何 token）；
-  - `/siwc models`：实时拉取当前账号的模型列表；
+  - `/siwc models`：实时拉取当前账号的模型列表；已从 DSH 模型选择器隐藏的条目会被标记；
   - `/siwc logout`：登出（见下文）。
 
 ### 与其他 provider 的行为差异
@@ -158,7 +165,7 @@ pnpm pack:verify # 打包并输出 SHA-256，用于校验构建产物
 
 - **真实环境验收（DSH 0.2.1-rc.3，具备资格的 ChatGPT 账号）**：登录、退出后再次登录、模型列表、流式文本、多轮对话、工具调用往返、令牌刷新与轮换、推理强度、图片输入、登出与远程撤销均已通过；日志与会话文件中没有 token。
 - **DSH 0.3.0-rc.2 兼容性**：已通过 0.3.0-rc.2 SDK 的类型检查和测试；在 Windows 上只有原有的“凭据文件仅属主可读”断言失败，该断言在 Windows 上无法成立。未在 0.3.0 上重新进行真实服务验收。
-- **DSH 0.3.0-rc.2 的设置页**：已安装的 Client 注册了 **设置 → OpenAI SIWC** 及其导航图标。Host 操作通过集成测试，覆盖登录、保存账号的选择、取消、登出、额度不可用状态、远程撤销未确认的警告和不泄露 token，其中包含通过真实 Host Gateway 调用本地 mock OpenAI 服务的测试。未在当前环境中完成浏览器级视觉复核，也未从设置页向真实 OpenAI 服务做端到端登录。
+- **DSH 0.3.0-rc.2 的设置页与模型过滤**：已安装的 Client 注册了 **设置 → OpenAI SIWC** 及其导航图标。Host 操作通过集成测试，覆盖登录、保存账号的选择、取消、登出、额度不可用状态、远程撤销未确认的警告、模型过滤读取与保存，以及不泄露 token，其中包含通过真实 Host Gateway 调用本地 mock OpenAI 服务的测试。Client 契约测试使用真实 Typert registry 校验全部五个 Remote 描述符。已在运行中的 desktop profile 中打开页面并在深色主题下完成视觉检查：模型过滤列出了账号的实时模型；勾选 **隐藏** 后 **保存过滤设置** 可用并显示未保存提示；保存后显示成功提示，并通过 ConfigEditor 将隐藏 ID 写入 profile 的 `hiddenModels`；重新显示该模型并再次保存后，已恢复为空隐藏列表。未单独在输入区模型选择器中目视确认该模型已被移除；浅色主题、屏幕阅读器导航，以及从页面向真实 OpenAI 服务完成端到端登录未在当前环境中验证。
 - 尚未在真实环境验证：`/siwc login new` 添加第二个账号、`IMAGE_OFFLOAD_REQUIRED` 的真实触发（服务端的图片上限未公布）。
 - 官方文档未明确、通过真实环境确认的事项见 [`docs/research/openai-siwc-protocol.md` §16](docs/research/openai-siwc-protocol.md)。
 - 只支持单个活动账号（可以保存多个账号并在登录时选择）。

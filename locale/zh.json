@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "OpenAI SIWC",
-    "description": "ChatGPT 套餐（Sign in with ChatGPT）提供商。在“设置 → OpenAI SIWC”中使用 ChatGPT 登录、查看账号与套餐用量权限，并打开 ChatGPT 官方用量页面。OpenAI 的 SIWC 接口不提供剩余额度，因此不会显示剩余数值。"
+    "description": "ChatGPT 套餐（Sign in with ChatGPT）提供商。在“设置 → OpenAI SIWC”中使用 ChatGPT 登录、查看账号与套餐用量权限、打开 ChatGPT 官方用量页面，并选择哪些模型出现在 DSH 模型选择器中。OpenAI 的 SIWC 接口不提供剩余额度，因此不会显示剩余数值。"
   }
 }

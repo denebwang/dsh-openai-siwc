@@ -14,13 +14,20 @@ import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local'
 import { Config, applyWith } from '../../src/index.ts'
 import type { SiwcAdapter } from '../../src/adapter.ts'
 import type { OpenBrowser } from '../../src/browser.ts'
+import type { ModelFilterController } from '../../src/model-filter.ts'
 import type { SiwcSession } from '../../src/session.ts'
 import type { MockOpenAI } from './mock-openai.ts'
+
+export type HarnessConfigOverrides = Partial<Omit<Config, 'hiddenModels'>> & {
+  /** Raw plugin Config input; the schema normalizes it into the live hidden-list reference. */
+  hiddenModels?: readonly string[]
+}
 
 export interface Harness {
   ctx: Context
   dir: string
   credentialsPath: string
+  config: Config
   session: SiwcSession
   adapter: SiwcAdapter
   dispose(): Promise<void>
@@ -28,9 +35,10 @@ export interface Harness {
 
 export async function mountHarness(
   mock: MockOpenAI,
-  config: Partial<Config> = {},
+  config: HarnessConfigOverrides = {},
   credentialsPath?: string,
   openBrowser?: OpenBrowser,
+  modelFilter?: ModelFilterController,
 ): Promise<Harness> {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-siwc-'))
   const path = credentialsPath ?? join(dir, '.credentials.yaml')
@@ -40,17 +48,20 @@ export async function mountHarness(
   await ctx.plugin(AuthorizationService)
   await ctx.plugin(LlmRuntime)
   let handles!: { session: SiwcSession; adapter: SiwcAdapter }
+  let parsedConfig!: Config
   await ctx.plugin({
     name: 'openai-siwc',
     inject: ['llm', 'credentials', 'authorization'],
     apply: (c: Context) => {
-      handles = applyWith(c, Config(config as Config), mock.endpoints, 5_000, openBrowser)
+      parsedConfig = Config(config as never) as Config
+      handles = applyWith(c, parsedConfig, mock.endpoints, 5_000, openBrowser, modelFilter)
     },
   })
   return {
     ctx,
     dir,
     credentialsPath: path,
+    config: parsedConfig,
     ...handles,
     async dispose() {
       await ctx.fiber.dispose()

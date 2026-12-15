@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "OpenAI SIWC",
-    "description": "ChatGPT plan (Sign in with ChatGPT) provider. Open Settings → OpenAI SIWC to sign in with ChatGPT, review the account and plan-usage permission, and open the official ChatGPT usage page. Remaining balance is not shown because OpenAI's SIWC API does not expose it."
+    "description": "ChatGPT plan (Sign in with ChatGPT) provider. Open Settings → OpenAI SIWC to sign in with ChatGPT, review the account and plan-usage permission, open the official ChatGPT usage page, and choose which models appear in the DSH model picker. Remaining balance is not shown because OpenAI's SIWC API does not expose it."
   }
 }

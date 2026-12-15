@@ -101,3 +101,9 @@
 
 - DSH 0.3.0-rc.2 的 Web Client 提供 `settings.section` 与 `settings.section.icon` 插槽。插件 0.2.0 在 **设置 → OpenAI SIWC** 增加设置页，通过 Client-callable Host Remote 调用与 `/siwc login` 相同的 `runLogin` 和 `ctx.authorization.begin()` 流程；`/siwc login [new]` 保留为备用入口。Host 侧仍只把授权 URL 交给系统浏览器，页面只收到状态、邮箱和结果，不会收到 token。
 - OpenAI 的 SIWC 接口目前仍没有受支持的剩余额度或重置时间查询。设置页的“套餐额度”明确显示“不可用”，并提供 ChatGPT 官方用量页链接；不会调用未公开的 ChatGPT 后端接口或借用其他应用的 Codex 凭据。
+
+## 后续更新（2026-12-16，模型过滤 0.3.0）
+
+- 新增可选 Config `hiddenModels`：精确模型 slug 列表，声明为 volatile。`SiwcAdapter.listModels` 在每次读取时按当前列表过滤 DSH 广告目录；`resolveModel`、`stream` 的精确 ID 路径保持不变，`/siwc models` 仍显示账号完整目录并标注隐藏条目。
+- 设置页新增“模型过滤”卡片。Host Remote 的 `getModelFilter` 返回当前登录账号的原始目录与隐藏标记；`setHiddenModels` 通过可选的 Host `configEditor` 修改本插件 Loader 行的 Config，并在成功后发布 `llm/models-updated(openai-siwc)`。没有 `configEditor` 或 Loader 行的组合中该卡片只读，最小测试组合仍可按配置初值过滤。
+- 通过 Plugins 配置表单修改 volatile 字段时，Loader 原地更新引用并发出 `loader/volatile-update`；插件收到后同样发布模型目录更新事件，不需要重启插件或重新登录。

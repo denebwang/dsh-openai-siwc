@@ -20,6 +20,7 @@ import {
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import { providerError, requestIdOf, retryAfterMs } from './errors.ts'
+import { normalizeHiddenModels } from './model-filter.ts'
 import type { SiwcEndpoints } from './protocol.ts'
 import { redact } from './redact.ts'
 import {
@@ -43,6 +44,8 @@ export interface AdapterConfig {
   streamIdleTimeoutMs: number
   /** Base64 image bytes one request may carry before older images must be offloaded. */
   maxRequestImageBytes: number
+  /** Exact model slugs to omit from the advertised DSH catalog; read on every listing. */
+  hiddenModels: () => readonly string[]
 }
 
 /**
@@ -155,6 +158,11 @@ export class SiwcAdapter extends LlmAdapter {
     this.catalog = undefined
   }
 
+  /** The configured hidden slugs, normalized for display and comparison. */
+  hiddenModelSlugs(): string[] {
+    return normalizeHiddenModels(this.config.hiddenModels())
+  }
+
   private async send(url: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
     const token = await this.session.accessToken(signal)
     try {
@@ -200,9 +208,18 @@ export class SiwcAdapter extends LlmAdapter {
     }
   }
 
+  /**
+   * Advertise the account catalog minus the configured hidden slugs. Removing
+   * a model stops new GUI selection of it through DSH's catalog check. DSH
+   * preserves an already-selected model when its catalog entry disappears, so
+   * an existing session may still send with it; this is a visibility filter,
+   * not a hard request block. Exact-id core routing can also resolve and
+   * stream it for non-GUI callers.
+   */
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
     try {
-      return (await this.fetchCatalog()).map((m) => ({
+      const hidden = new Set(this.hiddenModelSlugs())
+      return (await this.fetchCatalog()).filter((m) => !hidden.has(m.slug)).map((m) => ({
         provider,
         id: m.slug,
         name: m.displayName,

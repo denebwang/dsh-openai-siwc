@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
+### Added
+
+- Model filtering through the optional `hiddenModels` Config list of exact model slugs. Hidden entries are omitted from the provider's advertised DSH catalog, so they are no longer offered for new selection in the DSH model picker. Existing sessions keep an already-selected model when its catalog entry disappears and can still send with it; hiding is a visibility filter, not a hard request block. Exact-id core resolution and streaming remain available. `/siwc models` shows the full account catalog and marks hidden entries.
+- A **Model filter** card on the OpenAI SIWC settings page. It lists the signed-in account's catalog with per-model **Hide** checkboxes, supports **Save filter** and **Reset**, reports catalog or save errors, and separately shows configured hidden ids that are not in the current account catalog so they can be shown again. Signed-out and read-only compositions get appropriate guidance.
+
+### Changed
+
+- `hiddenModels` is a volatile Config field. Edits from the settings page or the Plugins configuration form apply to the live list without restarting the plugin; the adapter uses the updated list on the next catalog read and DSH is notified through `llm/models-updated`.
+- The settings page's Host Remote now also serves `getModelFilter` and `setHiddenModels`. The setter asks DSH's ConfigEditor to persist the list, rejects unavailable editing or invalid values, and never returns credentials.
+- Package version is now 0.3.0; metadata descriptions and both READMEs document model filtering and its picker/catalog semantics.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added
