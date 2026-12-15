@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-15
+
+### Fixed
+
+- DeepSeek Harness 0.3.0-rc.1 and newer refused to install or load the plugin, because the `engines.dsh` range stopped before 0.3.0. The range is now `>=0.3.0-rc.1 <0.4.0-0`; the `@deepseek-ai/cordis` peer accepts `~4.2.0` and `@deepseek-ai/schemastery` accepts `~3.20.0`, matching what DSH 0.3 ships.
+- DSH 0.3's `LlmError` constructor accepts only built-in failure codes. Custom SIWC codes and `UNSUPPORTED_PARAMETER`/`INVARIANT` are now raised through `LlmError.fromFailure`, preserving their codes and provider facts.
+
+### Changed
+
+- Tests now run against the DSH 0.3.0-rc.2 SDK, cordis 4.2.0, and schemastery 3.20.0, using the new `ImageRequestTarget` fields (`maxImageBytes`/`imageTargetBytes`) required by the DSH 0.2.2-rc.5 image resize contract.
+- DSH 0.2.x is no longer accepted: the updated SDK calls are not available in earlier releases.
+
 ## [0.1.4] - 2026-11-11
 
 ### Fixed
@@ -49,7 +61,8 @@ First release. Compatible with DeepSeek Harness 0.2.1-rc.3.
 - Model capabilities from the account catalog: input modalities, context window, and reasoning efforts (limited to values the API accepts); inline image input with DSH's image-offload budget.
 - `/siwc status` and `/siwc models` diagnostics with redaction.
 
-[Unreleased]: https://github.com/HackForJoy/dsh-openai-siwc/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/HackForJoy/dsh-openai-siwc/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/HackForJoy/dsh-openai-siwc/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/HackForJoy/dsh-openai-siwc/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/HackForJoy/dsh-openai-siwc/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/HackForJoy/dsh-openai-siwc/compare/v0.1.1...v0.1.2

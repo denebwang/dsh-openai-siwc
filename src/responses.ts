@@ -51,7 +51,7 @@ export interface ProjectedRequest {
 }
 
 function unsupported(message: string): LlmError {
-  return new LlmError(message, 'UNSUPPORTED_PARAMETER')
+  return LlmError.fromFailure({ message, code: 'UNSUPPORTED_PARAMETER' })
 }
 
 /** Current tool declarations and the history this route receives (no tool-update messages). */
@@ -102,7 +102,12 @@ function contentParts(content: readonly ContentBlock[], where: string, images: R
           break
         }
         const version = images.get(block.attachment.attachmentId)
-        if (!version) throw new LlmError(`openai-siwc: no request version prepared for an image in ${where}`, 'INVARIANT')
+        if (!version) {
+          throw LlmError.fromFailure({
+            message: `openai-siwc: no request version prepared for an image in ${where}`,
+            code: 'INVARIANT',
+          })
+        }
         text(requestImageHandleText(block.attachment, version))
         parts.push({
           type: 'input_image',

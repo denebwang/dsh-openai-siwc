@@ -101,7 +101,9 @@ export function providerError(f: ProviderErrorFacts): LlmError {
     f.requestId && `request id ${redact(f.requestId)}`,
   ].filter(Boolean).join(', ')
   const message = `ChatGPT plan request failed${facts ? ` (${facts})` : ''}: ${mapping.advice}${detail ? ` Detail: ${detail}` : ''}`
-  return new LlmError(message, mapping.code, {
+  return LlmError.fromFailure({
+    message,
+    code: mapping.code,
     status: f.status,
     requestId: f.requestId ? (f.requestId as ProviderRequestId) : undefined,
     providerRetryAfterMs: f.retryAfterMs && f.retryAfterMs > 0 ? f.retryAfterMs : undefined,

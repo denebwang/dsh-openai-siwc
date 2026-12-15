@@ -79,11 +79,11 @@ export class SiwcSession {
     let session = await this.current()
     if (!session) throw new LlmError(`Not signed in to ChatGPT. ${SIGN_IN_HINT}`, 'MISSING_CREDENTIAL')
     if (!hasPlanUsage(session.scopes)) {
-      throw new LlmError(
-        `ChatGPT plan usage is not enabled for this sign-in (scope ${PLAN_USAGE_SCOPE} was not granted). ` +
+      throw LlmError.fromFailure({
+        message: `ChatGPT plan usage is not enabled for this sign-in (scope ${PLAN_USAGE_SCOPE} was not granted). ` +
           'Sign in again and allow plan usage, or use another provider.',
-        'SIWC_PLAN_USAGE_DISABLED',
-      )
+        code: 'SIWC_PLAN_USAGE_DISABLED',
+      })
     }
     if (needsRefresh(session)) session = await this.refresh(signal)
     return session.accessToken
@@ -152,7 +152,10 @@ export class SiwcSession {
     }
     if (!latest) throw new LlmError(`Not signed in to ChatGPT. ${SIGN_IN_HINT}`, 'MISSING_CREDENTIAL')
     if (!hasPlanUsage(latest.scopes)) {
-      throw new LlmError('ChatGPT plan usage permission is no longer granted.', 'SIWC_PLAN_USAGE_DISABLED')
+      throw LlmError.fromFailure({
+        message: 'ChatGPT plan usage permission is no longer granted.',
+        code: 'SIWC_PLAN_USAGE_DISABLED',
+      })
     }
     return latest
   }

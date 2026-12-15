@@ -507,7 +507,12 @@ describe('image input', () => {
     expect(content[0]!.text).toContain(ref.attachmentId)
     expect(content[1]!.detail).toBe('auto')
     const [, mediaType, data] = /^data:(image\/[a-z]+);base64,(.+)$/.exec(content[1]!.image_url!)!
-    const version = await h.ctx.attachments.readImageRequest(ref, { width: ref.width, height: ref.height, maxBytes: Number.MAX_SAFE_INTEGER })
+    const version = await h.ctx.attachments.readImageRequest(ref, {
+      width: ref.width,
+      height: ref.height,
+      maxImageBytes: Number.MAX_SAFE_INTEGER,
+      imageTargetBytes: Number.MAX_SAFE_INTEGER,
+    })
     expect(mediaType).toBe(version.mediaType)
     expect(Buffer.from(data!, 'base64').equals(Buffer.from(version.data))).toBe(true)
   })

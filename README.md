@@ -15,7 +15,7 @@ It is **not**:
 ## Requirements
 
 - Per OpenAI, ChatGPT plan usage is for **eligible ChatGPT Plus / Pro users** in open-source, locally run apps. An ineligible account (for example ChatGPT Free) is refused during sign-in, at the code exchange (`invalid_grant`).
-- Compatibility: DSH **0.2.1-rc.3 through 0.2.2** (`engines.dsh` `>=0.2.1-rc.3 <0.2.3-0`, `@deepseek-ai/cordis ~4.0.5 || ~4.1.0`); Node.js ≥ 22. Verified against the real service on 0.2.1-rc.3. On 0.2.2-rc.1, the tests pass and the plugin installs and loads in the real app. The DSH SDK is still pre-release and can change incompatibly between minor versions, so the range stops before 0.2.3 and a matching plugin release follows each DSH minor update.
+- Compatibility: DSH **0.3.0-rc.1 through 0.3.x** (`engines.dsh` `>=0.3.0-rc.1 <0.4.0-0`, `@deepseek-ai/cordis ~4.2.0`, `@deepseek-ai/schemastery ~3.20.0`); Node.js ≥ 22 (DSH 0.3 itself requires Node.js 24.22.3+ or 26.13.1+). Typechecked and tested against the DSH 0.3.0-rc.2 SDK. The DSH SDK is still pre-release and can change incompatibly between minor versions, so the range stops before 0.4.0 and a matching plugin release follows each DSH minor update.
 - For Plus users, the five-hour usage limit is shared across every app that uses the ChatGPT plan. Manage usage and app access at <https://chatgpt.com/settings/usage>.
 
 ## Install
@@ -151,6 +151,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute and [CHANGELOG.md](CHANGELO
 ## Verification status and limitations
 
 - **Verified against the real service (DSH 0.2.1-rc.3, an eligible ChatGPT account)**: sign-in, sign-in again after logout, model list, streaming text, multi-turn, tool-call round trips, token refresh and rotation, reasoning effort, image input, logout with remote revocation; no tokens in logs or session files.
+- **DSH 0.3.0-rc.2 compatibility**: typechecked and tested against the 0.3.0-rc.2 SDK. The only failing test on Windows is the pre-existing owner-only credential-mode assertion, which cannot pass on that platform. Live-service verification was not repeated on 0.3.0.
 - Not yet verified against the real service: adding a second account with `/siwc login new`; a real `IMAGE_OFFLOAD_REQUIRED` (the server's image limit is unpublished).
 - Behavior the official docs leave open, as observed on the real service: [`docs/research/openai-siwc-protocol.md` §16](docs/research/openai-siwc-protocol.md).
 - One active account at a time (several can be saved and chosen at sign-in).

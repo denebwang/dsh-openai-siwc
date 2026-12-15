@@ -77,7 +77,9 @@ const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
  */
 export function parseModelList(json: unknown): CatalogModel[] {
   const models = (json as { models?: unknown })?.models
-  if (!Array.isArray(models)) throw new LlmError('Model list response had no models array', 'SIWC_MALFORMED_RESPONSE')
+  if (!Array.isArray(models)) {
+    throw LlmError.fromFailure({ message: 'Model list response had no models array', code: 'SIWC_MALFORMED_RESPONSE' })
+  }
   const out: CatalogModel[] = []
   for (const entry of models) {
     const m = entry as Record<string, unknown>
@@ -248,7 +250,12 @@ export class SiwcAdapter extends LlmAdapter {
     const versions = new Map<string, RequestImageAttachment>()
     if (!blocks.length) return versions
     const store = this.attachments()
-    if (!store) throw new LlmError('Image input needs the DSH attachment store, which this composition does not mount', 'UNSUPPORTED_PARAMETER')
+    if (!store) {
+      throw LlmError.fromFailure({
+        message: 'Image input needs the DSH attachment store, which this composition does not mount',
+        code: 'UNSUPPORTED_PARAMETER',
+      })
+    }
     const unique = [...new Map(blocks.map((b) => [b.attachment.attachmentId as string, b.attachment])).values()]
     const read = await Promise.all(unique.map((ref) =>
       store.readImageRequest(ref, this.imageRequestTarget(options.provider, options.model, ref), options.signal)))

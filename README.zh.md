@@ -15,7 +15,7 @@
 ## 使用条件
 
 - OpenAI 官方说明：ChatGPT plan usage 面向**合格的 ChatGPT Plus / Pro 用户**，适用于开源、本地运行的应用。不符合资格的账号（例如 ChatGPT Free）在登录的换码阶段就会被拒绝（`invalid_grant`）。
-- 兼容性：DSH **0.2.1-rc.3 至 0.2.2**（`engines.dsh` `>=0.2.1-rc.3 <0.2.3-0`，`@deepseek-ai/cordis ~4.0.5 || ~4.1.0`）；Node.js ≥ 22。真实环境验收在 0.2.1-rc.3 上完成；在 0.2.2-rc.1 上测试全部通过，插件也能在真实应用中安装并加载。DSH SDK 仍是预发布版本，次版本之间可能存在不兼容变更，因此范围止于 0.2.3 之前，DSH 每次次版本升级后都会发布对应的插件版本。
+- 兼容性：DSH **0.3.0-rc.1 至 0.3.x**（`engines.dsh` `>=0.3.0-rc.1 <0.4.0-0`，`@deepseek-ai/cordis ~4.2.0`，`@deepseek-ai/schemastery ~3.20.0`）；Node.js ≥ 22（DSH 0.3 本身要求 Node.js 24.22.3+ 或 26.13.1+）。已针对 DSH 0.3.0-rc.2 SDK 完成类型检查和测试。DSH SDK 仍是预发布版本，次版本之间可能存在不兼容变更，因此范围止于 0.4.0 之前，DSH 每次次版本升级后都会发布对应的插件版本。
 - Plus 用户的 5 小时用量上限在所有使用 ChatGPT plan 的应用间共享。用量与授权管理：<https://chatgpt.com/settings/usage>。
 
 ## 安装
@@ -151,6 +151,7 @@ pnpm pack:verify # 打包并输出 SHA-256，用于校验构建产物
 ## 验收状态与限制
 
 - **真实环境验收（DSH 0.2.1-rc.3，具备资格的 ChatGPT 账号）**：登录、退出后再次登录、模型列表、流式文本、多轮对话、工具调用往返、令牌刷新与轮换、推理强度、图片输入、登出与远程撤销均已通过；日志与会话文件中没有 token。
+- **DSH 0.3.0-rc.2 兼容性**：已通过 0.3.0-rc.2 SDK 的类型检查和测试；在 Windows 上只有原有的“凭据文件仅属主可读”断言失败，该断言在 Windows 上无法成立。未在 0.3.0 上重新进行真实服务验收。
 - 尚未在真实环境验证：`/siwc login new` 添加第二个账号、`IMAGE_OFFLOAD_REQUIRED` 的真实触发（服务端的图片上限未公布）。
 - 官方文档未明确、通过真实环境确认的事项见 [`docs/research/openai-siwc-protocol.md` §16](docs/research/openai-siwc-protocol.md)。
 - 只支持单个活动账号（可以保存多个账号并在登录时选择）。
