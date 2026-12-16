@@ -65,6 +65,7 @@
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm test && pnpm build",
     "pack:verify": "pnpm build && npm pack && shasum -a 256 hackforjoy-dsh-openai-siwc-*.tgz",
+    "prepare": "tsc -p tsconfig.build.json",
     "prepublishOnly": "pnpm check"
   },
   "dsh": {

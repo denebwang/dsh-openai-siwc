@@ -33,6 +33,14 @@ DSH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" 
 - pnpm 会提示缺少 `@deepseek-ai/*` peer 依赖，这是正常的：这些包由 DSH 宿主提供（DSH 官方的第三方插件 `dsh-subagent-codex` 也是这样）。
 - **升级**：执行 `"$DSH" plugin --profile <profile> add @hackforjoy/dsh-openai-siwc@<新版本>`，然后重启 DSH。
 
+这个 fork 也支持直接用 Git 地址从 GitHub 安装；安装时，包的 `prepare` 脚本会编译 `lib/`：
+
+```sh
+"$DSH" plugin --profile <profile> add "github:denebwang/dsh-openai-siwc#fix/dsh-0.3.0"
+```
+
+在 DSH Desktop 的 **插件（Plugins）→ 添加插件（Add plugin）** 中输入同一个 `github:...` 地址即可。需要固定到具体构建时，把分支名换成一个完整的提交哈希。pnpm 会拦截 Git 依赖的构建脚本，首次安装可能被停下并要求授权；允许这个包的构建脚本后重试即可。从 Git 安装会下载编译 Host 输出所需的开发依赖，因此需要网络访问，并且构建过程中要能执行 `pnpm` 命令。
+
 从源码安装请见下文"开发"一节。
 
 ## 配置（可选）

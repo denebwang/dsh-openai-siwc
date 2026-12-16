@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `hiddenModels` is a volatile Config field. Edits from the settings page or the Plugins configuration form apply to the live list without restarting the plugin; the adapter uses the updated list on the next catalog read and DSH is notified through `llm/models-updated`.
 - The settings page's Host Remote now also serves `getModelFilter` and `setHiddenModels`. The setter asks DSH's ConfigEditor to persist the list, rejects unavailable editing or invalid values, and never returns credentials.
 - Package version is now 0.3.0; metadata descriptions and both READMEs document model filtering and its picker/catalog semantics.
+- The package now has a `prepare` script that builds the Host output when installed from a Git ref. A GitHub spec can be installed without a prebuilt tarball after pnpm's one-time approval of the package's build script; both READMEs document the Git install path.
 
 ## [0.2.0] - 2026-12-16
 

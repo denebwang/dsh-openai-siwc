@@ -33,6 +33,14 @@ Then start the profile (for example `"$DSH" <profile>`). The bundled `cordis.pat
 - pnpm warns about missing `@deepseek-ai/*` peer dependencies. That is expected: the DSH host provides them (DSH's own third-party plugin `dsh-subagent-codex` works the same way).
 - **Upgrade**: `"$DSH" plugin --profile <profile> add @hackforjoy/dsh-openai-siwc@<new version>`, then restart DSH.
 
+This fork can also be installed directly from GitHub with a Git spec. Its `prepare` script compiles `lib/` during installation:
+
+```sh
+"$DSH" plugin --profile <profile> add "github:denebwang/dsh-openai-siwc#fix/dsh-0.3.0"
+```
+
+On the DSH Desktop **Plugins** page, enter that `github:...` spec in **Add plugin**. Replace the branch with a full commit hash to pin an exact build. pnpm may stop the first attempt because it blocks Git dependency build scripts; allow this package's build scripts and retry. A Git install downloads the development dependencies used to compile the Host output, so it needs network access and a `pnpm` command available to the build.
+
 To install from source, see [Development](#development).
 
 ## Configuration (optional)
