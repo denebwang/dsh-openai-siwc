@@ -26,6 +26,7 @@ import { redact } from './redact.ts'
 import {
   buildResponsesBody,
   projectRequest,
+  replayKey,
   retainedImages,
   translateStream,
   type ProjectedRequest,
@@ -253,6 +254,10 @@ export class SiwcAdapter extends LlmAdapter {
         contextWindow: this.config.models[model]?.contextWindow ?? known?.contextWindow ?? this.config.defaultContextWindow,
       },
       ...(known?.efforts.length ? { reasoning: { efforts: known.efforts } } : {}),
+      // Later system messages ride in place as developer items (buildResponsesBody), keeping instructions stable.
+      systemPromptUpdate: 'in-history',
+      // Mid-conversation tool additions ride in place as developer additional_tools items, keeping body.tools stable.
+      toolUpdate: 'addition-only',
     }
   }
 
@@ -297,15 +302,20 @@ export class SiwcAdapter extends LlmAdapter {
     // Unlike the selector paths, a request surfaces catalog failures (sign-in, refresh, network)
     // as its own error instead of silently degrading to a text-only projection.
     const model = (await this.fetchCatalog(options.signal)).find((m) => m.slug === options.model)
+    const current = await this.session.current()
+    const key = current ? replayKey(current.clientId, current.subject, options.model) : undefined
     const images = model?.inputModalities.includes('image') ? await this.prepareImages(options, projected) : undefined
-    const body = buildResponsesBody(options, projected, images)
+    const body = buildResponsesBody(options, projected, images, key)
     if (options.maxTokens !== undefined && !this.warnedMaxTokens) {
       this.warnedMaxTokens = true
       this.logger.info('maxTokens is not sent: ChatGPT plan usage does not accept max_output_tokens')
     }
+    const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'text/event-stream' }
+    // The ChatGPT plan route derives prompt-cache affinity from the session-id header, not the body key alone.
+    if (body.prompt_cache_key !== undefined) headers['session-id'] = body.prompt_cache_key
     const res = await this.send(`${this.endpoints.apiBase}/responses`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+      headers,
       body: JSON.stringify(body),
     }, options.signal)
     if (!res.ok) throw await errorFromResponse(res)
@@ -317,6 +327,6 @@ export class SiwcAdapter extends LlmAdapter {
       await res.body?.cancel()
       throw providerError({ status: res.status, detail: `expected an event stream, got ${contentType ?? 'no body'}`, requestId })
     }
-    yield* translateStream(res.body, requestId, this.config.streamIdleTimeoutMs)
+    yield* translateStream(res.body, requestId, this.config.streamIdleTimeoutMs, key)
   }
 }

@@ -67,6 +67,7 @@ export class MockOpenAI {
   tokenRequests: URLSearchParams[] = []
   private registrationsIssued = 0
   responsesBodies: Record<string, unknown>[] = []
+  responsesHeaders: IncomingMessage['headers'][] = []
   /** Next Responses answer: SSE events, or an HTTP error. */
   nextResponse: { events: SseEvent[]; truncate?: boolean; contentType?: string | null } | { status: number; json: unknown; headers?: Record<string, string> } = {
     events: textEvents('Hello, world!'),
@@ -265,6 +266,7 @@ export class MockOpenAI {
     if (url.pathname === '/v1/responses' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req)) as Record<string, unknown>
       this.responsesBodies.push(body)
+      this.responsesHeaders.push(req.headers)
       const forbidden = FORBIDDEN_FIELDS.filter((f) => f in body)
       if (body.store !== false || body.stream !== true || forbidden.length) {
         return json(400, { error: { code: 'subscription_sharing_unsupported_capability', param: forbidden[0] ?? 'store', message: 'unsupported' } })

@@ -4,6 +4,7 @@
  * history in `input`, system prompt in `instructions`, tools grouped in one
  * namespace, and none of the fields the preview forbids.
  */
+import { createHash } from 'node:crypto'
 import { createParser } from 'eventsource-parser'
 import type { RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import {
@@ -17,6 +18,7 @@ import {
   type GenerateOptions,
   type ImageBlock,
   type ProviderRequestId,
+  type ReplayEnvelope,
   type RequestMessage,
   type StreamChunk,
   type TokenUsage,
@@ -38,8 +40,65 @@ export interface ResponsesBody {
   input: InputItem[]
   tools?: Record<string, unknown>[]
   reasoning?: { effort: string }
+  include?: string[]
+  prompt_cache_key?: string
   store: false
   stream: true
+}
+
+/**
+ * Derive a Responses `prompt_cache_key` (max 64 chars) from the DSH session id.
+ * Longer ids are hashed with SHA-256 (64 hex chars) so the route stays stable.
+ */
+export function promptCacheKey(sessionId: string): string {
+  return sessionId.length <= 64 ? sessionId : createHash('sha256').update(sessionId).digest('hex')
+}
+
+/**
+ * Scope encrypted reasoning replay to one account registration and model without
+ * putting tokens or emails in persisted session records.
+ */
+export function replayKey(clientId: string, subject: string, model: string): string {
+  return createHash('sha256').update(JSON.stringify([clientId, subject, model])).digest('hex').slice(0, 32)
+}
+
+interface ReasoningReplayItem {
+  type: 'reasoning'
+  encrypted_content: string
+  summary: unknown[]
+  id?: string
+  content?: unknown[]
+  status?: string
+}
+
+type ReplayBlockEntry = { type: 'reasoning'; textHash: string; item: ReasoningReplayItem } | null
+
+function hashText(text: string): string {
+  return createHash('sha256').update(text).digest('hex').slice(0, 16)
+}
+
+function sanitizeReasoningItem(item: Record<string, unknown>): ReasoningReplayItem | undefined {
+  const encrypted = item.encrypted_content
+  if (typeof encrypted !== 'string' || encrypted.length === 0) return undefined
+  const out: ReasoningReplayItem = {
+    type: 'reasoning',
+    encrypted_content: encrypted,
+    summary: Array.isArray(item.summary) ? item.summary : [],
+  }
+  if (typeof item.id === 'string' && item.id.length > 0) out.id = item.id
+  if (Array.isArray(item.content)) out.content = item.content
+  if (typeof item.status === 'string' && item.status.length > 0) out.status = item.status
+  return out
+}
+
+function replayBlocksFor(message: RequestMessage, expectedKey: string | undefined): readonly ReplayBlockEntry[] | undefined {
+  if (!expectedKey || message.role !== 'assistant') return undefined
+  const raw = message.source.replayState as { response?: unknown; blocks?: unknown } | undefined
+  if (!raw || typeof raw !== 'object') return undefined
+  const meta = raw.response as { v?: unknown; key?: unknown } | undefined
+  if (!meta || meta.v !== 1 || meta.key !== expectedKey) return undefined
+  if (!Array.isArray(raw.blocks) || raw.blocks.length !== message.content.length) return undefined
+  return raw.blocks as readonly ReplayBlockEntry[]
 }
 
 /** Request versions of the retained images of one request, keyed by attachment id. */
@@ -54,9 +113,22 @@ function unsupported(message: string): LlmError {
   return LlmError.fromFailure({ message, code: 'UNSUPPORTED_PARAMETER' })
 }
 
-/** Current tool declarations and the history this route receives (no tool-update messages). */
+/** Current tool declarations and the history this route receives (`addition-only` tool updates). */
 export function projectRequest(options: GenerateOptions): ProjectedRequest {
-  return projectToolUpdates(options.messages, options.tools, undefined, options.toolHistory)
+  return projectToolUpdates(options.messages, options.tools, 'addition-only', options.toolHistory)
+}
+
+function functionTool(t: ToolSchema): Record<string, unknown> {
+  return { type: 'function', name: t.name, description: t.description, parameters: t.parameters }
+}
+
+function toolNamespace(tools: readonly ToolSchema[]): Record<string, unknown> {
+  return {
+    type: 'namespace',
+    name: TOOL_NAMESPACE,
+    description: NAMESPACE_DESCRIPTION,
+    tools: tools.map(functionTool),
+  }
 }
 
 /** Image blocks a request will send as images (not offloaded), in request order. */
@@ -132,6 +204,7 @@ export function buildResponsesBody(
   options: GenerateOptions,
   projected: ProjectedRequest = projectRequest(options),
   images?: RequestImages,
+  expectedReplayKey?: string,
 ): ResponsesBody {
   if (options.temperature !== undefined) {
     throw unsupported('ChatGPT plan usage does not accept temperature; remove it for the openai-siwc provider')
@@ -141,6 +214,9 @@ export function buildResponsesBody(
   }
 
   const messages = images ? projected.messages : projectImagesForTextModel(projected.messages)
+
+  const toolSchemas = new Map<string, ToolSchema>()
+  for (const tool of projected.tools ?? []) toolSchemas.set(tool.name, tool)
 
   const instructions: string[] = []
   if (options.system) instructions.push(options.system)
@@ -157,6 +233,18 @@ export function buildResponsesBody(
       case 'system':
       case 'developer': {
         // Responses rejects system-role items; a later system prompt rides as developer text.
+        // On addition-only routes, tool-addition blocks emit an additional_tools item in place.
+        if (message.role === 'developer') {
+          const addedTools: ToolSchema[] = []
+          for (const block of message.content) {
+            if (block.type !== 'tool-addition') continue
+            const schema = toolSchemas.get(block.toolName)
+            if (schema) addedTools.push(schema)
+          }
+          if (addedTools.length) {
+            input.push({ type: 'additional_tools', role: 'developer', tools: [toolNamespace(addedTools)] })
+          }
+        }
         const text = textOf(message.content, 'a developer message')
         if (text) input.push({ type: 'message', role: 'developer', content: [{ type: 'input_text', text }] })
         break
@@ -172,10 +260,20 @@ export function buildResponsesBody(
           if (text) input.push({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] })
           text = ''
         }
-        for (const block of message.content) {
+        const replayBlocks = replayBlocksFor(message, expectedReplayKey)
+        for (let i = 0; i < message.content.length; i++) {
+          const block = message.content[i]!
           if (block.type === 'text') text += block.text
-          else if (block.type === 'reasoning') continue // not replayable with store:false
-          else if (block.type === 'tool-call') {
+          else if (block.type === 'reasoning') {
+            const entry = replayBlocks?.[i]
+            if (entry && entry.type === 'reasoning' && entry.textHash === hashText(block.text)) {
+              const item = sanitizeReasoningItem(entry.item as unknown as Record<string, unknown>)
+              if (item) {
+                flush()
+                input.push(item as unknown as InputItem)
+              }
+            }
+          } else if (block.type === 'tool-call') {
             flush()
             input.push({ type: 'function_call', call_id: block.id, name: block.name, arguments: block.arguments, namespace: TOOL_NAMESPACE })
           } else throw unsupported(`openai-siwc cannot replay ${block.type} content in an assistant message`)
@@ -198,14 +296,14 @@ export function buildResponsesBody(
 
   const body: ResponsesBody = { model: options.model, input, store: false, stream: true }
   if (instructions.length) body.instructions = instructions.join('\n\n')
-  if (options.reasoningEffort !== undefined) body.reasoning = { effort: options.reasoningEffort }
-  if (projected.tools?.length) {
-    body.tools = [{
-      type: 'namespace',
-      name: TOOL_NAMESPACE,
-      description: NAMESPACE_DESCRIPTION,
-      tools: projected.tools.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters })),
-    }]
+  if (options.reasoningEffort !== undefined) {
+    body.reasoning = { effort: options.reasoningEffort }
+    if (options.reasoningEffort !== 'none') body.include = ['reasoning.encrypted_content']
+  }
+  if (options.sessionId) body.prompt_cache_key = promptCacheKey(options.sessionId)
+  const immediateTools = projected.tools?.filter((t) => !t.deferLoading) ?? []
+  if (immediateTools.length) {
+    body.tools = [toolNamespace(immediateTools)]
   }
   return body
 }
@@ -247,19 +345,28 @@ export function usageFrom(raw: unknown): TokenUsage | undefined {
 /** Translates Responses SSE events into DSH chunks; holds per-response block state. */
 export class ResponsesStreamTranslator {
   private readonly blocks = new Map<string, OpenBlock>()
+  private readonly reasoningIndexByItemId = new Map<string, number>()
+  private readonly replayBlocks: ReplayBlockEntry[] = []
+  private readonly blockTexts: string[] = []
+  private hasReasoningReplay = false
   private nextIndex = 0
   private sawToolCall = false
   private emitted = 0
   /** Set once a terminal event has been handled. */
   done = false
 
-  constructor(private readonly requestId?: string) {}
+  constructor(
+    private readonly requestId?: string,
+    private readonly expectedReplayKey?: string,
+  ) {}
 
   private open(key: string, kind: OpenBlock['kind'], out: StreamChunk[], extra: Partial<OpenBlock> = {}): OpenBlock {
     let block = this.blocks.get(key)
     if (!block) {
       block = { index: this.nextIndex++, kind, text: '', ...extra }
       this.blocks.set(key, block)
+      this.replayBlocks[block.index] = null
+      this.blockTexts[block.index] = ''
       out.push({ type: 'block-start', index: block.index, blockType: kind })
     }
     return block
@@ -270,6 +377,7 @@ export class ResponsesStreamTranslator {
     if (!block) return
     this.blocks.delete(key)
     const text = finalText ?? block.text
+    this.blockTexts[block.index] = text
     this.emitted++
     if (block.kind === 'tool-call') {
       this.sawToolCall = true
@@ -285,6 +393,62 @@ export class ResponsesStreamTranslator {
 
   private closeAll(out: StreamChunk[]) {
     for (const key of [...this.blocks.keys()]) this.close(key, out)
+  }
+
+  private recordReasoningItem(item: Record<string, unknown>, out: StreamChunk[]) {
+    const sanitized = sanitizeReasoningItem(item)
+    const itemId = str(item.id)
+    if (!sanitized) return
+    let blockIndex = itemId ? this.reasoningIndexByItemId.get(itemId) : undefined
+    if (blockIndex === undefined) {
+      // Find any already-open reasoning block for this itemId, or open one if no summary delta arrived.
+      const key = itemId ? `r:${itemId}:0` : `r:${this.nextIndex}:0`
+      const summaryText = Array.isArray(item.summary)
+        ? item.summary.map((s) => str(obj(s).text) ?? '').filter(Boolean).join('\n\n')
+        : ''
+      const contentText = Array.isArray(item.content)
+        ? item.content.map((c) => str(obj(c).text) ?? '').filter(Boolean).join('\n\n')
+        : ''
+      const existing = this.blocks.get(key)
+      const block = existing ?? this.open(key, 'reasoning', out)
+      blockIndex = block.index
+      if (itemId) this.reasoningIndexByItemId.set(itemId, blockIndex)
+      if (this.blocks.has(key)) this.close(key, out, summaryText || contentText || block.text)
+    }
+    this.replayBlocks[blockIndex] = {
+      type: 'reasoning',
+      textHash: hashText(this.blockTexts[blockIndex] ?? ''),
+      item: sanitized,
+    }
+    this.hasReasoningReplay = true
+  }
+
+  private buildReplayState(response: Record<string, unknown>): ReplayEnvelope | undefined {
+    if (!this.expectedReplayKey) return undefined
+    // Backfill encrypted_content when a provider omits it from output_item.done
+    // and only includes it in response.completed.response.output.
+    if (Array.isArray(response.output)) {
+      for (const rawItem of response.output) {
+        const item = obj(rawItem)
+        if (item.type !== 'reasoning') continue
+        const sanitized = sanitizeReasoningItem(item)
+        const itemId = str(item.id)
+        if (!sanitized || !itemId) continue
+        const blockIndex = this.reasoningIndexByItemId.get(itemId)
+        if (blockIndex === undefined || this.replayBlocks[blockIndex]) continue
+        this.replayBlocks[blockIndex] = {
+          type: 'reasoning',
+          textHash: hashText(this.blockTexts[blockIndex] ?? ''),
+          item: sanitized,
+        }
+        this.hasReasoningReplay = true
+      }
+    }
+    if (!this.hasReasoningReplay) return undefined
+    return {
+      response: { v: 1, key: this.expectedReplayKey },
+      blocks: this.replayBlocks.slice(0, this.nextIndex),
+    }
   }
 
   /** Handle one event; returns the chunks to emit, or throws the terminal failure. */
@@ -305,7 +469,10 @@ export class ResponsesStreamTranslator {
         this.close(itemKey('t'), out, str(event.text) ?? str(event.refusal))
         break
       case 'response.reasoning_summary_text.delta': {
-        const block = this.open(itemKey('r'), 'reasoning', out)
+        const key = itemKey('r')
+        const block = this.open(key, 'reasoning', out)
+        const itemId = str(event.item_id)
+        if (itemId && !this.reasoningIndexByItemId.has(itemId)) this.reasoningIndexByItemId.set(itemId, block.index)
         const delta = str(event.delta) ?? ''
         block.text += delta
         if (delta) out.push({ type: 'reasoning-delta', index: block.index, text: delta })
@@ -336,6 +503,8 @@ export class ResponsesStreamTranslator {
         const item = obj(event.item)
         if (item.type === 'function_call') {
           this.close(`f:${str(item.id) ?? str(item.call_id) ?? ''}`, out, str(item.arguments))
+        } else if (item.type === 'reasoning') {
+          this.recordReasoningItem(item, out)
         }
         break
       }
@@ -345,9 +514,15 @@ export class ResponsesStreamTranslator {
         if (this.emitted === 0) {
           throw new LlmError('ChatGPT plan request completed without any content', EMPTY_RESPONSE_CODE)
         }
-        const usage = usageFrom(obj(event.response).usage)
+        const response = obj(event.response)
+        const usage = usageFrom(response.usage)
         if (usage) out.push({ type: 'usage', usage })
-        out.push({ type: 'finish', reason: this.sawToolCall ? { kind: 'tool-calls' } : { kind: 'stop' } })
+        const replayState = this.buildReplayState(response)
+        out.push({
+          type: 'finish',
+          reason: this.sawToolCall ? { kind: 'tool-calls' } : { kind: 'stop' },
+          ...(replayState ? { replayState } : {}),
+        })
         break
       }
       case 'response.incomplete': {
@@ -385,8 +560,9 @@ export async function* translateStream(
   body: ReadableStream<Uint8Array>,
   requestId: string | undefined,
   idleTimeoutMs: number,
+  expectedReplayKey?: string,
 ): AsyncGenerator<StreamChunk> {
-  const translator = new ResponsesStreamTranslator(requestId)
+  const translator = new ResponsesStreamTranslator(requestId, expectedReplayKey)
   const pending: ResponseEvent[] = []
   let malformed = false
   const parser = createParser({

@@ -8,7 +8,7 @@ import {
   type StreamChunk,
   type ToolCallId,
 } from '@deepseek-ai/dsh-llm'
-import { ResponsesStreamTranslator, buildResponsesBody, translateStream, usageFrom } from '../../src/responses.ts'
+import { ResponsesStreamTranslator, buildResponsesBody, promptCacheKey, replayKey, translateStream, usageFrom } from '../../src/responses.ts'
 import { parseModelList } from '../../src/adapter.ts'
 import { textEvents, toolCallEvents, type SseEvent } from '../helpers/mock-openai.ts'
 
@@ -54,8 +54,79 @@ describe('buildResponsesBody', () => {
     ])
   })
 
-  it('maps a selected effort to reasoning.effort', () => {
-    expect(buildResponsesBody(req({ reasoningEffort: 'xhigh' as never })).reasoning).toEqual({ effort: 'xhigh' })
+  it('maps a selected effort to reasoning.effort and requests encrypted reasoning except for none', () => {
+    expect(buildResponsesBody(req({ reasoningEffort: 'xhigh' as never }))).toMatchObject({
+      reasoning: { effort: 'xhigh' },
+      include: ['reasoning.encrypted_content'],
+    })
+    const noneBody = buildResponsesBody(req({ reasoningEffort: 'none' as never }))
+    expect(noneBody.reasoning).toEqual({ effort: 'none' })
+    expect(noneBody.include).toBeUndefined()
+  })
+
+  it('replays encrypted reasoning only when replayKey and block text match', () => {
+    const key = replayKey('oaiapp_1', 'sub_1', 'm')
+    const translator = new ResponsesStreamTranslator('req_1', key)
+    const chunks = [
+      { type: 'response.output_item.added', output_index: 0, item: { id: 'rs_1', type: 'reasoning', summary: [] } },
+      { type: 'response.reasoning_summary_text.delta', item_id: 'rs_1', summary_index: 0, delta: 'step 1' },
+      { type: 'response.reasoning_summary_text.done', item_id: 'rs_1', summary_index: 0, text: 'step 1' },
+      {
+        type: 'response.output_item.done',
+        output_index: 0,
+        item: { id: 'rs_1', type: 'reasoning', encrypted_content: 'enc_abc', summary: [{ type: 'summary_text', text: 'step 1' }] },
+      },
+      ...toolCallEvents('ls', '{}'),
+    ].flatMap((e) => translator.handle(e))
+    const finish = chunks.at(-1)!
+    expect(finish.type).toBe('finish')
+    const replayState = (finish as { replayState?: unknown }).replayState
+    expect(replayState).toBeDefined()
+
+    const assistant = {
+      id: 'a',
+      role: 'assistant',
+      source: { kind: 'model', provider: 'openai-siwc', model: 'm', replayState },
+      content: [
+        { type: 'reasoning', text: 'step 1' },
+        { type: 'tool-call', id: 'call_1', name: 'ls', arguments: '{}' },
+      ],
+    } as never
+    const result = createToolResultMessage({ callId: 'call_1' as ToolCallId, content: [{ type: 'text', text: 'ok' }], isError: false })
+
+    // Matching key and text replays the encrypted reasoning item before the tool call.
+    const replayed = buildResponsesBody(req({ messages: [user('go'), assistant, result] }), undefined, undefined, key)
+    expect(replayed.input.slice(1)).toEqual([
+      { type: 'reasoning', encrypted_content: 'enc_abc', summary: [{ type: 'summary_text', text: 'step 1' }], id: 'rs_1' },
+      { type: 'function_call', call_id: 'call_1', name: 'ls', arguments: '{}', namespace: 'dsh' },
+      { type: 'function_call_output', call_id: 'call_1', output: 'ok' },
+    ])
+
+    // Different model/account key skips encrypted reasoning replay.
+    const otherKey = replayKey('oaiapp_1', 'sub_1', 'other-model')
+    const skippedKey = buildResponsesBody(req({ messages: [user('go'), assistant, result] }), undefined, undefined, otherKey)
+    expect(skippedKey.input.slice(1).some((i) => i.type === 'reasoning')).toBe(false)
+
+    // Mutated visible reasoning text fails the hash check and skips replay.
+    const mutated = {
+      ...(assistant as object),
+      content: [
+        { type: 'reasoning', text: 'edited' },
+        { type: 'tool-call', id: 'call_1', name: 'ls', arguments: '{}' },
+      ],
+    } as never
+    const skippedHash = buildResponsesBody(req({ messages: [user('go'), mutated, result] }), undefined, undefined, key)
+    expect(skippedHash.input.slice(1).some((i) => i.type === 'reasoning')).toBe(false)
+  })
+
+  it('sets prompt_cache_key from sessionId and hashes ids longer than 64 chars', () => {
+    expect(buildResponsesBody(req({})).prompt_cache_key).toBeUndefined()
+    expect(buildResponsesBody(req({ sessionId: 'sess-123' as never })).prompt_cache_key).toBe('sess-123')
+    const longId = 's'.repeat(100)
+    const hashed = promptCacheKey(longId)
+    expect(hashed).toMatch(/^[0-9a-f]{64}$/)
+    expect(hashed).toBe(promptCacheKey(longId))
+    expect(buildResponsesBody(req({ sessionId: longId as never })).prompt_cache_key).toBe(hashed)
   })
 
   it('refuses image content when no request versions were prepared (text-only projection replaces it first)', () => {
@@ -67,6 +138,45 @@ describe('buildResponsesBody', () => {
   it('groups tools in one namespace', () => {
     const body = buildResponsesBody(req({ tools: [{ name: 'ls', description: 'List', parameters: { type: 'object' } }] }))
     expect(body.tools).toEqual([{ type: 'namespace', name: 'dsh', description: expect.any(String), tools: [{ type: 'function', name: 'ls', description: 'List', parameters: { type: 'object' } }] }])
+  })
+
+  it('keeps deferred tools out of top-level body.tools and emits additional_tools in place', () => {
+    const baseTool = { name: 'ls', description: 'List', parameters: { type: 'object' } }
+    const addedTool = { name: 'grep', description: 'Search', parameters: { type: 'object' } }
+    const devMsg = createDeveloperMessage({
+      content: [
+        { type: 'tool-addition', toolName: 'grep' },
+        { type: 'text', text: 'grep is now available' },
+      ],
+      source: { kind: 'tool-update' } as never,
+    })
+    const body = buildResponsesBody(req({
+      messages: [user('hi'), devMsg],
+      tools: [baseTool, addedTool],
+      toolHistory: {
+        tools: [baseTool],
+        updates: [{ messageId: devMsg.id, additions: [addedTool] }],
+      } as never,
+    }))
+    expect(body.tools).toEqual([{
+      type: 'namespace',
+      name: 'dsh',
+      description: expect.any(String),
+      tools: [{ type: 'function', name: 'ls', description: 'List', parameters: { type: 'object' } }],
+    }])
+    expect(body.input.slice(1)).toEqual([
+      {
+        type: 'additional_tools',
+        role: 'developer',
+        tools: [{
+          type: 'namespace',
+          name: 'dsh',
+          description: expect.any(String),
+          tools: [{ type: 'function', name: 'grep', description: 'Search', parameters: { type: 'object' } }],
+        }],
+      },
+      { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'grep is now available' }] },
+    ])
   })
 
   it.each([

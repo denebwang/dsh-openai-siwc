@@ -196,6 +196,14 @@ describe('models and inference', () => {
     const body = mock.responsesBodies[0]!
     expect(body).toMatchObject({ model: 'model-a', store: false, stream: true })
     expect(body.input).toEqual([{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Say hello' }] }])
+    expect(body).not.toHaveProperty('prompt_cache_key')
+    expect(mock.responsesHeaders[0]!['session-id']).toBeUndefined()
+  })
+
+  it('sends matching prompt_cache_key and session-id header when sessionId is provided', async () => {
+    await collect(h.ctx.llm.stream({ ...ask('hi'), sessionId: 'sess-abc' as never }))
+    expect(mock.responsesBodies[0]!.prompt_cache_key).toBe('sess-abc')
+    expect(mock.responsesHeaders[0]!['session-id']).toBe('sess-abc')
   })
 
   it('emits a tool call and sends the result back on the next turn', async () => {
@@ -484,14 +492,52 @@ describe('model capabilities from the account catalog', () => {
     expect(info.reasoning?.efforts.map((e) => e.id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(info.reasoning?.efforts[2]).toEqual({ id: 'high', name: 'High', description: 'Deep' })
     expect(info.reasoning?.defaultEffort).toBeUndefined()
+    expect(info.systemPromptUpdate).toBe('in-history')
+    expect(info.toolUpdate).toBe('addition-only')
     const textOnly = await h.ctx.llm.resolveModelInfo('openai-siwc', 'model-b')
     expect(textOnly.reasoning).toBeUndefined()
     expect(textOnly.inputModalities).toEqual(['text'])
+    expect(textOnly.systemPromptUpdate).toBe('in-history')
+    expect(textOnly.toolUpdate).toBe('addition-only')
   })
 
-  it('sends a selected effort as reasoning.effort', async () => {
+  it('sends a selected effort as reasoning.effort and includes encrypted reasoning', async () => {
     await collect(h.ctx.llm.stream({ ...ask('x'), reasoningEffort: 'high' as never }))
     expect(mock.responsesBodies[0]!.reasoning).toEqual({ effort: 'high' })
+    expect(mock.responsesBodies[0]!.include).toEqual(['reasoning.encrypted_content'])
+  })
+
+  it('round-trips encrypted reasoning through BlockAssembler replayState across turns', async () => {
+    mock.nextResponse = {
+      events: [
+        { type: 'response.created', response: { id: 'resp_r1' } },
+        { type: 'response.output_item.added', output_index: 0, item: { id: 'rs_1', type: 'reasoning', summary: [] } },
+        { type: 'response.reasoning_summary_text.delta', item_id: 'rs_1', output_index: 0, summary_index: 0, delta: 'thinking' },
+        { type: 'response.reasoning_summary_text.done', item_id: 'rs_1', output_index: 0, summary_index: 0, text: 'thinking' },
+        { type: 'response.output_item.done', output_index: 0, item: { id: 'rs_1', type: 'reasoning', encrypted_content: 'enc_xyz', summary: [{ type: 'summary_text', text: 'thinking' }] } },
+        ...toolCallEvents('read_file', '{"path":"a"}'),
+      ],
+    }
+    const first = await collect(h.ctx.llm.stream({ ...ask('read'), reasoningEffort: 'high' as never }))
+    const assembler = new BlockAssembler()
+    for (const c of first) assembler.push(c)
+    expect(assembler.replayState).toBeDefined()
+
+    mock.nextResponse = { events: textEvents('done') }
+    const assistant = {
+      id: 'm2',
+      role: 'assistant',
+      content: assembler.blocks(),
+      source: { kind: 'model', provider: 'openai-siwc', model: 'model-a', replayState: assembler.replayState },
+    } as never
+    const result = createToolResultMessage({ callId: 'call_1' as ToolCallId, content: [{ type: 'text', text: 'content' }], isError: false })
+    await collect(h.ctx.llm.stream({ ...ask('read'), reasoningEffort: 'high' as never, messages: [...ask('read').messages, assistant, result] }))
+    expect(mock.responsesBodies[1]!.input).toEqual([
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'read' }] },
+      { type: 'reasoning', encrypted_content: 'enc_xyz', summary: [{ type: 'summary_text', text: 'thinking' }], id: 'rs_1' },
+      { type: 'function_call', call_id: 'call_1', name: 'read_file', arguments: '{"path":"a"}', namespace: 'dsh' },
+      { type: 'function_call_output', call_id: 'call_1', output: 'content' },
+    ])
   })
 
   it('lets DSH refuse an effort the model does not offer (client-only ultra) before any request', async () => {
