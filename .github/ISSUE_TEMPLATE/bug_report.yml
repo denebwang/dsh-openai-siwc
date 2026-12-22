@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         **Never paste access, refresh, or ID tokens, authorization codes, full callback URLs, or `.credentials.yaml` contents.** Redact anything token-shaped.
-        Security issues: use [private vulnerability reporting](https://github.com/HackForJoy/dsh-openai-siwc/security/advisories/new) instead of this form.
+      Security issues: use [private vulnerability reporting](https://github.com/denebwang/dsh-openai-siwc/security/advisories/new) instead of this form.
   - type: input
     id: plugin-version
     attributes:

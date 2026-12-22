@@ -25,7 +25,7 @@ import {
   type ToolCallId,
   type ToolSchema,
 } from '@deepseek-ai/dsh-llm'
-import { providerError } from './errors.ts'
+import { providerError, type ProviderErrorFacts } from './errors.ts'
 
 /** Namespace every DSH tool is declared under. */
 export const TOOL_NAMESPACE = 'dsh'
@@ -327,6 +327,116 @@ const obj = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
+const scalar = (v: unknown): string | undefined => {
+  if (typeof v === 'string') {
+    const text = v.trim()
+    return text.length > 0 ? text : undefined
+  }
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v)
+  return undefined
+}
+
+const httpStatus = (...values: unknown[]): number | undefined => {
+  for (const value of values) {
+    const status = typeof value === 'number'
+      ? value
+      : typeof value === 'string' && /^[1-5]\d\d$/.test(value.trim()) ? Number(value) : NaN
+    if (Number.isInteger(status) && status >= 100 && status <= 599) return status
+  }
+  return undefined
+}
+
+/** Read error fields from an object, preferring `code` but retaining a distinct `type`. */
+function errorFieldsOf(value: Record<string, unknown>): ProviderErrorFacts {
+  const facts: ProviderErrorFacts = {}
+  const code = scalar(value.code) ?? scalar(value.error_code)
+  if (code) facts.errorCode = code
+  const type = scalar(value.type)
+  if (type && type !== 'error') facts.errorType = type
+  const param = scalar(value.param)
+  if (param) facts.param = param
+  const detail = scalar(value.message) ?? scalar(value.msg) ?? scalar(value.detail)
+    ?? scalar(value.description) ?? scalar(value.error_description)
+  if (detail) facts.detail = detail
+  const status = httpStatus(value.status, value.status_code, value.statusCode, value.http_status, value.httpStatus)
+  if (status !== undefined) facts.status = status
+  return facts
+}
+
+function mergeFacts(preferred: ProviderErrorFacts, fallback: ProviderErrorFacts): ProviderErrorFacts {
+  return {
+    status: preferred.status ?? fallback.status,
+    errorCode: preferred.errorCode ?? fallback.errorCode,
+    errorType: preferred.errorType ?? fallback.errorType,
+    param: preferred.param ?? fallback.param,
+    detail: preferred.detail ?? fallback.detail,
+    requestId: preferred.requestId ?? fallback.requestId,
+    retryAfterMs: preferred.retryAfterMs ?? fallback.retryAfterMs,
+  }
+}
+
+/**
+ * Read an error value in either its flat or nested shape. Some live Responses
+ * streams send `{type:"error", error:{type, code:null, message, param}}`
+ * instead of the flat event fields; a null code must not hide `type`/`message`.
+ */
+function errorValueFacts(value: unknown, depth = 0): ProviderErrorFacts {
+  if (typeof value === 'string') return scalar(value) ? { detail: value } : {}
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  const record = value as Record<string, unknown>
+  const facts = errorFieldsOf(record)
+  if (depth >= 2 || record.error === undefined) return facts
+  return mergeFacts(facts, errorValueFacts(record.error, depth + 1))
+}
+
+function eventShape(value: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const key of keys) if (key in value) out[key] = value[key]
+  return out
+}
+
+/** A bounded, redactable fallback for terminal events whose fields are all unrecognized. */
+function unrecognizedEventDetail(event: ResponseEvent): string {
+  const response = obj(event.response)
+  let target: unknown
+  if (event.type === 'response.failed') {
+    target = 'error' in response
+      ? { error: response.error }
+      : event.error !== undefined
+        ? { error: event.error }
+        : { response: eventShape(response, ['status', 'error', 'incomplete_details']), eventKeys: Object.keys(event).filter((key) => key !== 'type') }
+  } else {
+    target = event.error !== undefined
+      ? event.error
+      : eventShape(event, Object.keys(event).filter((key) => key !== 'type'))
+  }
+  let encoded: string
+  try {
+    encoded = JSON.stringify(target) ?? String(target)
+  } catch {
+    encoded = String(target)
+  }
+  return `unrecognized ${event.type} payload: ${encoded}`
+}
+
+/** Structured facts from a terminal `error`/`response.failed` event, including nested envelopes. */
+function streamErrorFacts(event: ResponseEvent): ProviderErrorFacts {
+  const response = obj(event.response)
+  let facts: ProviderErrorFacts = {}
+  if (event.type === 'response.failed') {
+    facts = errorValueFacts(response.error)
+    facts = mergeFacts(facts, errorValueFacts(event.error))
+    facts = mergeFacts(facts, errorFieldsOf({ ...response, type: undefined, error: undefined }))
+  } else {
+    facts = errorValueFacts(event.error)
+  }
+  facts = mergeFacts(facts, errorFieldsOf({ ...event, type: undefined, error: undefined, response: undefined }))
+  if (!facts.errorCode && !facts.errorType && !facts.detail && facts.param === undefined && facts.status === undefined) {
+    facts = { ...facts, detail: unrecognizedEventDetail(event) }
+  }
+  return facts
+}
+
 export function usageFrom(raw: unknown): TokenUsage | undefined {
   const u = obj(raw)
   const input = num(u.input_tokens)
@@ -538,18 +648,24 @@ export class ResponsesStreamTranslator {
         out.push({ type: 'finish', reason: { kind: 'max-tokens' } })
         break
       }
-      case 'response.failed': {
-        this.done = true
-        const error = obj(obj(event.response).error)
-        throw providerError({ errorCode: str(error.code), param: str(error.param), detail: str(error.message), requestId: this.requestId })
-      }
+      case 'response.failed':
       case 'error': {
         this.done = true
-        throw providerError({ errorCode: str(event.code), param: str(event.param), detail: str(event.message), requestId: this.requestId })
+        throw providerError({ ...streamErrorFacts(event), requestId: this.requestId })
       }
     }
     return out
   }
+}
+
+/** Accept flat/nested Responses events and error envelopes that omit their payload `type`. */
+function responseEventFrom(parsed: unknown, eventName: string | undefined): ResponseEvent | undefined {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined
+  const record = parsed as Record<string, unknown>
+  const ownType = str(record.type)
+  const type = ownType || (eventName && eventName !== 'message' ? eventName : undefined)
+  if (type) return { ...record, type }
+  return record.error !== undefined ? { ...record, type: 'error' } : undefined
 }
 
 /**
@@ -567,14 +683,21 @@ export async function* translateStream(
   let malformed = false
   const parser = createParser({
     onEvent(message) {
+      if (!message.data.trim()) return
+      const eventName = str(message.event)
+      let parsed: unknown
       try {
-        const parsed: unknown = JSON.parse(message.data)
-        if (typeof parsed === 'object' && parsed !== null && typeof (parsed as ResponseEvent).type === 'string') {
-          pending.push(parsed as ResponseEvent)
-        }
+        parsed = JSON.parse(message.data)
       } catch {
-        malformed = true
+        if (eventName === 'error') {
+          pending.push({ type: 'error', message: message.data })
+        } else {
+          malformed = true
+        }
+        return
       }
+      const event = responseEventFrom(parsed, eventName)
+      if (event) pending.push(event)
     },
   })
   const reader = body.getReader()

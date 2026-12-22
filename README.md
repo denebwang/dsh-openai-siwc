@@ -7,6 +7,8 @@ An LLM provider plugin for [DeepSeek Harness](https://github.com/deepseek-ai/dee
 > This is a community plugin. It is **not affiliated with or endorsed by OpenAI or DeepSeek**.
 > The protocol is implemented strictly from the official documentation: <https://developers.openai.com/siwc/token-sharing-open-source/sign-in> (see [`docs/research/openai-siwc-protocol.md`](docs/research/openai-siwc-protocol.md)).
 
+> **Independently maintained fork.** This repository is based on the original [@hackforjoy/dsh-openai-siwc](https://github.com/HackForJoy/dsh-openai-siwc) plugin by kai-xx and contributors, and is maintained independently by [denebwang](https://github.com/denebwang). Fixes and features that differ from upstream are recorded in [CHANGELOG.md](CHANGELOG.md). The package name `@hackforjoy/dsh-openai-siwc` and provider id `openai-siwc` are kept for compatibility with existing profiles; future installations and upgrades use this fork's `main` branch.
+
 It is **not**:
 
 - traditional Codex OAuth (what DSH's built-in `openai-codex` provider uses);
@@ -20,26 +22,21 @@ It is **not**:
 
 ## Install
 
-Install into a profile with the DSH CLI (it records the plugin in the profile's `dependencies` and `dsh.profile.bundles`):
+This fork is installed from its `main` branch on GitHub. Its `prepare` script compiles `lib/` during installation, so no prebuilt tarball is required. Install into a profile with the DSH CLI (it records the plugin in the profile's `dependencies` and `dsh.profile.bundles`):
 
 ```sh
-DSH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"   # macOS
-"$DSH" plugin --profile <profile> add @hackforjoy/dsh-openai-siwc
+DSH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"   # macOS example; point at your DSH CLI
+"$DSH" plugin --profile <profile> add "github:denebwang/dsh-openai-siwc#main"
 ```
+
+On Windows, the DSH Desktop CLI wrapper is typically `%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd`. On the DSH Desktop **Plugins** page, enter `github:denebwang/dsh-openai-siwc#main` in **Add plugin**. Replace `main` with a full commit hash to pin an exact build.
 
 Then start the profile (for example `"$DSH" <profile>`). The bundled `cordis.patch.yml` mounts the plugin under the id `openai-siwc`.
 
 - Consider trying it in a separate profile, or even a separate `DSH_HOME` (e.g. `DSH_HOME=~/.dsh-siwc-test`), before adding it to the profile you use every day.
 - pnpm warns about missing `@deepseek-ai/*` peer dependencies. That is expected: the DSH host provides them (DSH's own third-party plugin `dsh-subagent-codex` works the same way).
-- **Upgrade**: `"$DSH" plugin --profile <profile> add @hackforjoy/dsh-openai-siwc@<new version>`, then restart DSH.
-
-This fork can also be installed directly from GitHub with a Git spec. Its `prepare` script compiles `lib/` during installation:
-
-```sh
-"$DSH" plugin --profile <profile> add "github:denebwang/dsh-openai-siwc#fix/dsh-0.3.0"
-```
-
-On the DSH Desktop **Plugins** page, enter that `github:...` spec in **Add plugin**. Replace the branch with a full commit hash to pin an exact build. pnpm may stop the first attempt because it blocks Git dependency build scripts; allow this package's build scripts and retry. A Git install downloads the development dependencies used to compile the Host output, so it needs network access and a `pnpm` command available to the build.
+- **Upgrade**: update from this fork's `main` branch through **Plugins → Plugin Market → Installed**, or rerun the CLI `add` command above and restart DSH. Do not use `@hackforjoy/dsh-openai-siwc` from npm for this fork: the npm package belongs to the original project and does not contain this fork's changes. With `#main` in the Git spec, the plugin market offers an update whenever `main` receives a new commit (install without `#main` to follow the default branch with version-gated updates). An existing `link:`, `file:`, or npm install must be replaced with this Git spec to receive market updates.
+- pnpm may stop the first attempt because it blocks Git dependency build scripts; allow this package's build scripts and retry. A Git install downloads the development dependencies used to compile the Host output, so it needs network access and a `pnpm` command available to the build.
 
 To install from source, see [Development](#development).
 
@@ -103,7 +100,7 @@ The same flow is available from a slash command: run `/siwc login` (or `/siwc lo
 | `reasoningEffort` | Sent as `reasoning.effort` | Levels come from the account catalog, intersected with the values the API accepts (the catalog's `ultra` is rejected by the API and therefore dropped). "Default" leaves the server's own default |
 | `maxTokens` | **Not sent**, logged once | The docs forbid `max_output_tokens`. DSH's compaction and session titles always pass it; it is only a cap, so omitting it does not affect correctness |
 | Image input | Image-capable models (per catalog): inline data URLs, including images in tool results. Text-only models: text placeholders | At most 20 MiB of base64 images per request by default (`maxRequestImageBytes`); beyond that DSH offloads the oldest images |
-| Reasoning replay | Not replayed | `store: false`, and no encrypted reasoning content is available |
+| Reasoning replay | Encrypted reasoning items are replayed for the same account registration and model when a reasoning effort other than `none` is selected; summary text is not replayed | Keeps reasoning state across turns while `store: false` |
 
 ## Sign out
 
@@ -143,11 +140,13 @@ Refresh runs inside DSH's cross-process exclusive write, so several DSH processe
 | `SIWC_NOT_ELIGIBLE` | Plan usage is unavailable for this user, workspace, or policy. Not retried |
 | `SIWC_UNSUPPORTED_CAPABILITY` | The request used an unsupported input, tool, or model; `param=` in the message names it |
 | `AUTH` (401) | The token or permission was not accepted. Check `/siwc status`; sign in again only after the session is confirmed revoked |
-| `SERVER` (503, e.g. `usage_unavailable`) | Temporary; DSH retries per its retry policy and credentials are kept |
+| `SERVER` (503, or a stream `server_error` / `service_unavailable_error`) | Temporary; the message keeps the provider `type=` and detail, and DSH retries per its retry policy with credentials kept |
+| `RATE_LIMIT` (stream `rate_limit_exceeded`) | Temporary throttling; DSH retries per its retry policy |
+| `SIWC_UNCLASSIFIED_ERROR` | A terminal stream error whose payload had no recognized code or HTTP status. The message keeps a redacted payload excerpt and the request id; it is not retried automatically |
 | `TRANSPORT`: "stream ended before response.completed" | Connection interrupted; retry |
 | Empty model list | Not signed in, or the fetch failed; `/siwc status` shows the last error |
 
-Every error message includes the HTTP status and OpenAI's request id when available, and never a token.
+Every error message includes the available HTTP status, provider error code/type, OpenAI request id, and redacted provider detail, and never a token.
 
 ## Development
 
@@ -165,7 +164,7 @@ The settings page is `client.js` at the package root. It is plain browser JavaSc
 
 The integration tests mount the real `@deepseek-ai/dsh-llm`, `dsh-authorization`, `dsh-credentials-local`, and `dsh-attachment-local` (all on temp directories) against `tests/helpers/mock-openai.ts`. The mock implements the official protocol strictly — PKCE is verified, `redirect_uri`/`resource`/`client_id` must match, refresh tokens rotate and reuse is rejected, forbidden fields are refused — and reproduces live behavior observed on the real endpoint (SSE without `Content-Type`, `x-oai-request-id`). `DSH_HOME` points at a temp directory, so tests never touch a real `~/.dsh`.
 
-Each [GitHub Release](https://github.com/HackForJoy/dsh-openai-siwc/releases) attaches the exact npm tarball and its `SHA256SUMS` (`sha256sum -c SHA256SUMS`). From 0.1.1 on, npm versions are published by GitHub Actions through npm Trusted Publishing with provenance, linking each version to the commit and workflow run that built it; 0.1.0 was published manually and has no provenance.
+Releases, npm publication, and release checksums described by older versions of this document belong to the original [HackForJoy/dsh-openai-siwc](https://github.com/HackForJoy/dsh-openai-siwc/releases) project and do not include this fork's changes. This fork is distributed from its `main` branch; its version history is in [CHANGELOG.md](CHANGELOG.md).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute and [CHANGELOG.md](CHANGELOG.md) for release notes.
 

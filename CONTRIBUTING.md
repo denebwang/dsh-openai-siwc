@@ -27,8 +27,8 @@ Add or update tests with every behavior change. Tests must stay offline and must
 ## Releasing (maintainers)
 
 1. Update `version` in `package.json` and move the "Unreleased" notes in `CHANGELOG.md` under the new version.
-2. Commit, then tag `v<version>` and push the tag.
-3. The `release` workflow verifies the tag matches `package.json`, runs `pnpm check`, packs the tarball once, and creates a GitHub Release with the CHANGELOG notes, that tarball, and `SHA256SUMS`.
-4. When the repository variable `NPM_TRUSTED_PUBLISHING` is `true`, the same workflow publishes **that same tarball file** to npm through **npm Trusted Publishing** (GitHub OIDC, no stored token) with provenance, so the GitHub asset and the npm package are identical. A version already on npm is skipped, so the job can be re-run.
+2. Run the typecheck, tests, and build; commit the release and push it to `main`.
+3. This fork is installed from `main`: `github:denebwang/dsh-openai-siwc#main`. Installation compiles `lib/` with the `prepare` script, so do not commit `lib/`. DSH Plugin Market offers the new commit to profiles installed with `#main`.
+4. Do not publish this fork to npm under `@hackforjoy/dsh-openai-siwc`: that npm package belongs to the original project. The tag-driven `release` workflow is inherited from upstream and is not part of this fork's normal release flow. A reproducible install can pin a full commit SHA in the Git spec.
 
 When the DSH SDK version changes, update the exact `@deepseek-ai/*` peer and dev versions, re-run the tests, and verify against the matching DSH release before publishing.

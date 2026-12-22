@@ -3,8 +3,8 @@
  * official errors-and-recovery page. Retryability is decided by DSH's default
  * retryable set (`RATE_LIMIT`, `SERVER`, `TIMEOUT`, `TRANSPORT`,
  * `EMPTY_RESPONSE`): transient conditions map into it, everything the docs say
- * must not be repeated maps outside it. Messages carry codes, status, request
- * id and official guidance — never a response body verbatim.
+ * must not be repeated maps outside it. Messages carry codes/types, status,
+ * request id and official guidance — never a response body verbatim.
  */
 import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, QUOTA_EXCEEDED_CODE, isContextWindowExceededError } from '@deepseek-ai/dsh-llm'
 import type { ProviderRequestId } from '@deepseek-ai/dsh-llm'
@@ -58,10 +58,23 @@ const STRUCTURED: Record<string, Mapping> = {
   },
 }
 
+/**
+ * Generic Responses/provider error classes that are transient even when the
+ * stream supplies no HTTP status. Responses can nest these under `error.type`
+ * with a null `error.code`; they are also accepted as a flat `error.code`.
+ */
+const GENERIC_PROVIDER_ERRORS: Record<string, Mapping> = {
+  server_error: { code: 'SERVER', advice: 'OpenAI reported a server error; retry later.' },
+  service_unavailable_error: { code: 'SERVER', advice: 'OpenAI is temporarily unavailable; retry later.' },
+  rate_limit_exceeded: { code: 'RATE_LIMIT', advice: 'Too many requests; retry later.' },
+}
+
 export interface ProviderErrorFacts {
   status?: number
-  /** `error.code` from a structured body or `response.failed` event. */
+  /** `error.code` from a structured body or a stream error event. */
   errorCode?: string
+  /** `error.type`; retains the provider's error class when `code` is null or absent. */
+  errorType?: string
   /** `error.param`, when present. */
   param?: string
   /** `error.message` or admission `detail` — diagnostic text only. */
@@ -83,19 +96,25 @@ function byStatus(status: number | undefined): Mapping {
     case status !== undefined && status >= 500:
       return { code: 'SERVER', advice: 'OpenAI returned a server error; retry later.' }
     default:
-      return { code: 'SIWC_REQUEST_REJECTED', advice: 'The request was rejected.' }
+      return status === undefined
+        ? { code: 'SIWC_UNCLASSIFIED_ERROR', advice: 'OpenAI reported an error without a recognized code or HTTP status.' }
+        : { code: 'SIWC_REQUEST_REJECTED', advice: 'The request was rejected.' }
   }
 }
 
 /** Build the terminal error for one failed Responses request or stream. */
 export function providerError(f: ProviderErrorFacts): LlmError {
   const detail = f.detail ? redact(f.detail) : ''
-  let mapping = (f.errorCode && STRUCTURED[f.errorCode]) || byStatus(f.status)
-  if (isContextWindowExceededError(`${f.errorCode ?? ''} ${detail}`)) {
+  const mappingFor = (code: string | undefined): Mapping | undefined =>
+    code === undefined ? undefined : STRUCTURED[code] ?? GENERIC_PROVIDER_ERRORS[code]
+  let mapping = mappingFor(f.errorCode) ?? mappingFor(f.errorType) ?? byStatus(f.status)
+  if (isContextWindowExceededError(`${f.errorCode ?? ''} ${f.errorType ?? ''} ${detail}`)) {
     mapping = { code: CONTEXT_WINDOW_EXCEEDED_CODE, advice: 'The conversation exceeds the model context window.' }
   }
+  const errorType = f.errorType && f.errorType !== f.errorCode ? f.errorType : undefined
   const facts = [
     f.errorCode && `code=${redact(f.errorCode)}`,
+    errorType && `type=${redact(errorType)}`,
     f.param && `param=${redact(f.param)}`,
     f.status && `HTTP ${f.status}`,
     f.requestId && `request id ${redact(f.requestId)}`,

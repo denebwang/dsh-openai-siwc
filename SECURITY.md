@@ -4,13 +4,13 @@ This plugin handles OAuth tokens that can spend a user's ChatGPT plan, so securi
 
 ## Reporting a vulnerability
 
-**Please do not open a public issue.** Report privately through GitHub's
-[private vulnerability reporting](https://github.com/HackForJoy/dsh-openai-siwc/security/advisories/new)
-("Security" tab → "Report a vulnerability").
+**Please do not open a public issue.** Report privately through this fork's GitHub
+[private vulnerability reporting](https://github.com/denebwang/dsh-openai-siwc/security/advisories/new)
+("Security" tab → "Report a vulnerability"). If private reporting is unavailable there, contact the fork maintainer [@denebwang](https://github.com/denebwang) privately through GitHub instead.
 
 Include the affected version, a description of the issue, and reproduction steps. **Never include real access, refresh, or ID tokens, authorization codes, or full callback URLs** — redact them; a reproduction against the mock server in `tests/helpers/mock-openai.ts` is ideal.
 
-You can expect an acknowledgement within 7 days. Fixes are released as a new npm version and noted in the [CHANGELOG](CHANGELOG.md).
+This fork is maintained independently from the original project. Fixes are published on this fork's `main` branch and noted in the [CHANGELOG](CHANGELOG.md); report issues in this fork's code to this fork, not to the original project's maintainers.
 
 ## Supported versions
 

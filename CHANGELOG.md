@@ -2,7 +2,21 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- Prompt-cache affinity for the Responses route: derive `prompt_cache_key` from the DSH session id (hashed when longer than 64 characters), send the same value in the `session-id` header, and emit tools introduced mid-conversation as in-place developer `additional_tools` items so top-level `tools` stays stable.
+- Encrypted reasoning replay for efforts other than `none`: request `reasoning.encrypted_content`, retain the provider's encrypted reasoning items in DSH `replayState` scoped to the signed-in account registration and model, and replay them on later turns.
+
+### Changed
+
+- This repository is now maintained independently by denebwang as a fork based on the original `HackForJoy/dsh-openai-siwc` plugin. Package metadata and both READMEs now point to `denebwang/dsh-openai-siwc`, and installation/upgrade instructions use this fork's `main` branch (`github:denebwang/dsh-openai-siwc#main`). The npm package name `@hackforjoy/dsh-openai-siwc` and provider id `openai-siwc` are kept for compatibility with existing profiles.
+- Version bumped from 0.3.0 to 0.4.0.
+
+### Fixed
+
+- Stream terminal `error` and `response.failed` events are now decoded from both flat fields and nested `error` objects, including payloads whose `error.code` is `null`. The provider's `error.type` and message are retained: transient `server_error` and `service_unavailable_error` map to retryable `SERVER`, and `rate_limit_exceeded` maps to retryable `RATE_LIMIT`, instead of becoming a blank non-retryable `SIWC_REQUEST_REJECTED`. Unrecognized terminal payloads keep a redacted excerpt and the request id under the non-retryable `SIWC_UNCLASSIFIED_ERROR`, and `event: error` frames without a payload `type` or valid JSON are still surfaced with their provider detail.
 
 ## [0.3.0] - 2026-12-16
 

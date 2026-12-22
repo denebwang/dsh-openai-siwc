@@ -36,6 +36,30 @@ describe('providerError mapping (errors-and-recovery)', () => {
     expect(providerError({ status: 400, errorCode: 'context_length_exceeded' }).code).toBe('CONTEXT_WINDOW_EXCEEDED')
   })
 
+  it('maps generic provider error codes and types to retryable codes without an HTTP status', () => {
+    expect(providerError({ errorType: 'server_error' })).toMatchObject({
+      code: 'SERVER',
+      message: expect.stringContaining('type=server_error'),
+    })
+    expect(providerError({ errorType: 'service_unavailable_error' }).code).toBe('SERVER')
+    expect(providerError({ errorType: 'rate_limit_exceeded' }).code).toBe('RATE_LIMIT')
+    expect(providerError({ errorCode: 'rate_limit_exceeded' }).code).toBe('RATE_LIMIT')
+    expect(providerError({ errorCode: 'server_error' }).message).toContain('code=server_error')
+  })
+
+  it('keeps error type alongside a distinct code and classifies by either', () => {
+    const e = providerError({ errorCode: 'upstream_rejected', errorType: 'server_error', requestId: 'req_2' })
+    expect(e).toMatchObject({ code: 'SERVER', failure: { requestId: 'req_2' } })
+    expect(e.message).toContain('code=upstream_rejected, type=server_error')
+  })
+
+  it('uses an unclassified non-retryable code when no recognized facts are available', () => {
+    const e = providerError({ requestId: 'req_3' })
+    expect(e).toMatchObject({ code: 'SIWC_UNCLASSIFIED_ERROR', failure: { requestId: 'req_3' } })
+    expect(e.message).toContain('request id req_3')
+    expect(e.message).not.toContain('The request was rejected')
+  })
+
   it('keeps status and request id, and scrubs secrets from detail', () => {
     const e = providerError({ status: 401, detail: 'bad token Bearer abcdefghijklmnop', requestId: 'req_9' })
     expect(e.failure).toMatchObject({ status: 401, requestId: 'req_9' })

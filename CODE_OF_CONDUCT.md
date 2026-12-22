@@ -60,7 +60,7 @@ representative at an online or offline event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement at
-the project maintainer, [@kai-xx](https://github.com/kai-xx) (please do not report conduct issues in public issues).
+this fork's maintainer, [@denebwang](https://github.com/denebwang), through a private contact channel listed on their GitHub profile (please do not report conduct issues in public issues).
 All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the

@@ -7,6 +7,8 @@
 > 这是社区插件，**与 OpenAI、DeepSeek 均无隶属或背书关系**。
 > 协议实现只以官方文档为依据：<https://developers.openai.com/siwc/token-sharing-open-source/sign-in>（详见 [`docs/research/openai-siwc-protocol.md`](docs/research/openai-siwc-protocol.md)）。
 
+> **独立维护的分支（fork）。** 本仓库基于原插件 [@hackforjoy/dsh-openai-siwc](https://github.com/HackForJoy/dsh-openai-siwc)（由 kai-xx 与贡献者开发）继续开发，现由 [denebwang](https://github.com/denebwang) 自行维护。与上游不同的修复和功能记录在 [CHANGELOG.md](CHANGELOG.md)。为兼容已有 profile，包名继续使用 `@hackforjoy/dsh-openai-siwc`，插件 id 继续使用 `openai-siwc`；此后安装与升级均以本 fork 的 `main` 分支为准。
+
 它**不是**下面这两样东西：
 
 - 不是传统的 Codex OAuth（DSH 内置的 `openai-codex` provider 用的是那种）；
@@ -20,26 +22,21 @@
 
 ## 安装
 
-使用 DSH 自带的 CLI 安装到某个 profile（会自动写入该 profile 的 `dependencies` 和 `dsh.profile.bundles`）：
+本 fork 直接从 GitHub 的 `main` 分支安装。安装时包的 `prepare` 脚本会编译 `lib/`，不依赖预构建的 tarball。使用 DSH 自带的 CLI 安装到某个 profile（会自动写入该 profile 的 `dependencies` 和 `dsh.profile.bundles`）：
 
 ```sh
-DSH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"   # macOS
-"$DSH" plugin --profile <profile> add @hackforjoy/dsh-openai-siwc
+DSH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"   # macOS 示例；请换成你的 DSH CLI 路径
+"$DSH" plugin --profile <profile> add "github:denebwang/dsh-openai-siwc#main"
 ```
+
+在 Windows 上，DSH Desktop 提供的 CLI 包装脚本通常位于 `%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd`。在 DSH Desktop 的 **插件（Plugins）→ 添加插件（Add plugin）** 中填写 `github:denebwang/dsh-openai-siwc#main` 即可。需要固定到具体构建时，把 `main` 换成一个完整的提交哈希。
 
 然后启动该 profile（例如 `"$DSH" <profile>`）。插件随包提供的 `cordis.patch.yml` 会以 id `openai-siwc` 挂载插件。
 
 - 建议先装进一个独立的测试 profile，甚至独立的 `DSH_HOME`（例如 `DSH_HOME=~/.dsh-siwc-test`），不要直接改日常使用的 profile。
 - pnpm 会提示缺少 `@deepseek-ai/*` peer 依赖，这是正常的：这些包由 DSH 宿主提供（DSH 官方的第三方插件 `dsh-subagent-codex` 也是这样）。
-- **升级**：执行 `"$DSH" plugin --profile <profile> add @hackforjoy/dsh-openai-siwc@<新版本>`，然后重启 DSH。
-
-这个 fork 也支持直接用 Git 地址从 GitHub 安装；安装时，包的 `prepare` 脚本会编译 `lib/`：
-
-```sh
-"$DSH" plugin --profile <profile> add "github:denebwang/dsh-openai-siwc#fix/dsh-0.3.0"
-```
-
-在 DSH Desktop 的 **插件（Plugins）→ 添加插件（Add plugin）** 中输入同一个 `github:...` 地址即可。需要固定到具体构建时，把分支名换成一个完整的提交哈希。pnpm 会拦截 Git 依赖的构建脚本，首次安装可能被停下并要求授权；允许这个包的构建脚本后重试即可。从 Git 安装会下载编译 Host 输出所需的开发依赖，因此需要网络访问，并且构建过程中要能执行 `pnpm` 命令。
+- **升级**：通过 **插件 → 插件市场 → 已安装** 从本 fork 的 `main` 分支更新，或重新执行上面的 CLI `add` 命令后重启 DSH。不要为本 fork 安装 npm 上的 `@hackforjoy/dsh-openai-siwc`：那个 npm 包属于原项目，不包含本 fork 的改动。Git 地址中写有 `#main` 时，只要 `main` 出现新提交，插件市场就会提供更新；如果希望跟随默认分支、仅在版本号提升时更新，可以省略 `#main`。已有的 `link:`、`file:` 或 npm 安装需要替换成这个 Git 地址，才能接收市场的更新。
+- pnpm 会拦截 Git 依赖的构建脚本，首次安装可能被停下并要求授权；允许这个包的构建脚本后重试即可。从 Git 安装会下载编译 Host 输出所需的开发依赖，因此需要网络访问，并且构建过程中要能执行 `pnpm` 命令。
 
 从源码安装请见下文"开发"一节。
 
@@ -103,7 +100,7 @@ OpenAI 端点**不可配置**（防止 token 被发往其他地址）。
 | `reasoningEffort` | 映射为 `reasoning.effort` | 可选档位来自账号模型目录，并与 API 允许的值取交集（例如目录中的 `ultra` 不被 API 接受，会被去掉）。选择 Default 时使用服务端自己的默认值 |
 | `maxTokens` | **不发送**，记录一次日志 | 官方禁止 `max_output_tokens`。DSH 的 compaction 和会话标题总会带上它；它只是上限，忽略不影响正确性 |
 | 图片输入 | 目录声明支持图片的模型：以内联 data URL 发送（含工具结果中的图片）；纯文本模型：用文本占位符代替 | 单个请求默认最多 20 MiB base64 图片（`maxRequestImageBytes`），超出时由 DSH 卸载最早的图片 |
-| 推理内容回放 | 不回放 | `store:false`，且没有加密推理内容 |
+| 推理内容回放 | 选择非 `none` 的推理强度时，同一账号注册与模型会回放加密推理条目；摘要文本不回放 | 在 `store:false` 下跨轮保持推理状态 |
 
 ## 登出
 
@@ -143,11 +140,13 @@ OpenAI 端点**不可配置**（防止 token 被发往其他地址）。
 | `SIWC_NOT_ELIGIBLE` | 该用户、workspace 或策略不支持 plan usage。不会重试 |
 | `SIWC_UNSUPPORTED_CAPABILITY` | 请求中包含不支持的输入、工具或模型；错误信息里的 `param=` 指出了具体是哪一项 |
 | `AUTH`（401） | token 或权限未被接受。先执行 `/siwc status`；只有当会话确认已被撤销时才需要重新登录 |
-| `SERVER`（503，如 `usage_unavailable`） | 临时故障，DSH 会按重试策略重试，凭证会保留 |
+| `SERVER`（503，或流中的 `server_error` / `service_unavailable_error`） | 临时故障；错误消息保留提供方的 `type=` 和详情，DSH 会按重试策略重试，凭证会保留 |
+| `RATE_LIMIT`（流中的 `rate_limit_exceeded`） | 临时限流；DSH 会按重试策略重试 |
+| `SIWC_UNCLASSIFIED_ERROR` | 流式终端错误的载荷中没有可识别的错误码或 HTTP 状态。错误消息保留脱敏后的载荷摘要和 request id；不会自动重试 |
 | `TRANSPORT`："stream ended before response.completed" | 连接中断，可以重试 |
 | 模型列表为空 | 未登录，或拉取失败；`/siwc status` 会显示最近一次错误 |
 
-所有错误消息都包含 HTTP 状态和 OpenAI 的 request id（如果有），但不包含任何 token。
+所有错误消息都包含可用的 HTTP 状态、提供方的错误 code/type、OpenAI 的 request id（如果有）和脱敏后的提供方详情，但不包含任何 token。
 
 ## 开发
 
@@ -165,7 +164,7 @@ pnpm pack:verify # 打包并输出 SHA-256，用于校验构建产物
 
 集成测试会挂载真实的 `@deepseek-ai/dsh-llm`、`dsh-authorization`、`dsh-credentials-local`、`dsh-attachment-local`（全部写在临时目录），并对接 `tests/helpers/mock-openai.ts`。这个 mock 严格实现官方协议：校验 PKCE，强制 `redirect_uri`/`resource`/`client_id` 一致，refresh token 轮换并拒绝重用，拒绝禁用字段，并模拟线上实测到的行为（SSE 不带 `Content-Type`、`x-oai-request-id`）。测试会把 `DSH_HOME` 指向临时目录，绝不触碰真实的 `~/.dsh`。
 
-每个 [GitHub Release](https://github.com/HackForJoy/dsh-openai-siwc/releases) 都附带与 npm 完全相同的 tarball 及 `SHA256SUMS`（用 `sha256sum -c SHA256SUMS` 校验）。从 0.1.1 起，npm 版本由 GitHub Actions 通过 npm Trusted Publishing 发布并附带 provenance，可以追溯到构建它的提交和工作流运行；0.1.0 为手动发布，没有 provenance。
+旧版文档中提到的 GitHub Release、npm 发布和校验文件属于原项目 [HackForJoy/dsh-openai-siwc](https://github.com/HackForJoy/dsh-openai-siwc/releases)，不包含本 fork 的改动。本 fork 从自己的 `main` 分支分发，版本历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 贡献方式见 [CONTRIBUTING.md](CONTRIBUTING.md)，变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 

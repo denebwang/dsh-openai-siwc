@@ -230,6 +230,55 @@ describe('ResponsesStreamTranslator', () => {
       .toThrow(expect.objectContaining({ code: 'SIWC_UNSUPPORTED_CAPABILITY', message: expect.stringContaining('param=tools[0]') }))
   })
 
+  it('reads nested error events with a null code and retains the provider type and message', () => {
+    const nested = {
+      type: 'error',
+      error: { type: 'server_error', code: null, message: 'Sorry, something went wrong.', param: null },
+      sequence_number: 2,
+    }
+    expect(() => run([nested])).toThrow(expect.objectContaining({
+      code: 'SERVER',
+      message: expect.stringMatching(/type=server_error.*Detail: Sorry, something went wrong\./),
+    }))
+  })
+
+  it('maps nested transient error types to retryable DSH codes', () => {
+    expect(() => run([{ type: 'error', error: { type: 'service_unavailable_error', code: null, message: 'Unable to verify model access right now. Please retry.' } }]))
+      .toThrow(expect.objectContaining({ code: 'SERVER', message: expect.stringContaining('Unable to verify model access right now.') }))
+    expect(() => run([{ type: 'error', error: { type: 'rate_limit_exceeded', code: 'rate_limit_exceeded', message: 'Slow down.' } }]))
+      .toThrow(expect.objectContaining({ code: 'RATE_LIMIT', message: expect.stringContaining('code=rate_limit_exceeded') }))
+  })
+
+  it('reads alternative response.failed shapes and string errors', () => {
+    expect(() => run([{ type: 'response.failed', response: { error: { type: 'server_error', code: null, message: 'Backend failed.' } } }]))
+      .toThrow(expect.objectContaining({ code: 'SERVER', message: expect.stringContaining('Backend failed.') }))
+    expect(() => run([{ type: 'response.failed', error: { type: 'rate_limit_exceeded', code: null, message: 'Too many.' } }]))
+      .toThrow(expect.objectContaining({ code: 'RATE_LIMIT', message: expect.stringContaining('Too many.') }))
+    expect(() => run([{ type: 'response.failed', response: { error: 'upstream closed the stream' } }]))
+      .toThrow(expect.objectContaining({ code: 'SIWC_UNCLASSIFIED_ERROR', message: expect.stringContaining('upstream closed the stream') }))
+  })
+
+  it('does not collapse an unrecognized terminal error payload, and redacts it', () => {
+    expect(() => run([{ type: 'response.failed', response: { error: { mystery: 'value' } } }]))
+      .toThrow(expect.objectContaining({
+        code: 'SIWC_UNCLASSIFIED_ERROR',
+        message: expect.stringContaining('unrecognized response.failed payload: {"error":{"mystery":"value"}}'),
+      }))
+    expect(() => run([{ type: 'error', error: { transport: 'Bearer supersecrettoken123' } }]))
+      .toThrow(expect.objectContaining({
+        code: 'SIWC_UNCLASSIFIED_ERROR',
+        message: expect.not.stringContaining('supersecrettoken123'),
+      }))
+  })
+
+  it('keeps a flat error message even when its code is null', () => {
+    expect(() => run([{ type: 'error', code: null, message: 'The model backend failed.', param: null }]))
+      .toThrow(expect.objectContaining({
+        code: 'SIWC_UNCLASSIFIED_ERROR',
+        message: expect.stringContaining('Detail: The model backend failed.'),
+      }))
+  })
+
   it('ignores unknown events', () => {
     expect(run([{ type: 'response.in_progress' }, { type: 'response.something_new' }])).toEqual([])
   })
@@ -274,6 +323,32 @@ describe('translateStream', () => {
       },
     })
     await expect(collect(translateStream(bad, 'r', 1000))).rejects.toThrow(/malformed stream event/)
+  })
+
+  it('surfaces a nested SSE error event with its original message', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('event: error\ndata: {"type":"error","error":{"type":"server_error","code":null,"message":"Sorry, something went wrong.","param":null}}\n\n'))
+        c.close()
+      },
+    })
+    await expect(collect(translateStream(body, 'req_1', 1000))).rejects.toMatchObject({
+      code: 'SERVER',
+      message: expect.stringContaining('Detail: Sorry, something went wrong.'),
+    })
+  })
+
+  it('treats an SSE error frame without a payload type or valid JSON as provider detail', async () => {
+    const raw = (text: string) => new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(text))
+        c.close()
+      },
+    })
+    await expect(collect(translateStream(raw('event: error\ndata: {"error":{"type":"service_unavailable_error","code":null,"message":"Try again soon."}}\n\n'), 'req_2', 1000)))
+      .rejects.toMatchObject({ code: 'SERVER', message: expect.stringContaining('Try again soon.') })
+    await expect(collect(translateStream(raw('event: error\ndata: upstream connection reset\n\n'), 'req_3', 1000)))
+      .rejects.toMatchObject({ code: 'SIWC_UNCLASSIFIED_ERROR', message: expect.stringContaining('upstream connection reset') })
   })
 })
 

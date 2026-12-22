@@ -245,6 +245,28 @@ describe('models and inference', () => {
     expect(JSON.stringify(finish)).toContain('chatgpt.com/settings/usage')
   })
 
+  it('maps a nested null-code server_error event to retryable SERVER with its provider type and message', async () => {
+    mock.nextResponse = {
+      events: [{
+        type: 'error',
+        error: { type: 'server_error', code: null, message: 'Sorry, something went wrong.', param: null },
+        sequence_number: 2,
+      }],
+    }
+    const finish = (await collect(h.ctx.llm.stream(ask('x')))).at(-1)!
+    expect(finish).toMatchObject({
+      type: 'finish',
+      reason: {
+        kind: 'error',
+        failure: {
+          code: 'SERVER',
+          requestId: 'req_mock_1',
+          message: expect.stringMatching(/type=server_error.*Detail: Sorry, something went wrong\./),
+        },
+      },
+    })
+  })
+
   it('maps a 403 not-eligible admission error without retryable code', async () => {
     mock.nextResponse = { status: 403, json: { error: { code: 'subscription_sharing_user_not_eligible', message: 'no' } } }
     const finish = (await collect(h.ctx.llm.stream(ask('x')))).at(-1)!
