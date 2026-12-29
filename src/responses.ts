@@ -119,7 +119,9 @@ export function projectRequest(options: GenerateOptions): ProjectedRequest {
 }
 
 function functionTool(t: ToolSchema): Record<string, unknown> {
-  return { type: 'function', name: t.name, description: t.description, parameters: t.parameters }
+  // Responses can otherwise normalize optional DSH arguments into required ones,
+  // forcing callers to invent filters/flags. The Host validates the original schema.
+  return { type: 'function', name: t.name, description: t.description, parameters: t.parameters, strict: false }
 }
 
 function toolNamespace(tools: readonly ToolSchema[]): Record<string, unknown> {
@@ -355,6 +357,8 @@ function errorFieldsOf(value: Record<string, unknown>): ProviderErrorFacts {
   if (type && type !== 'error') facts.errorType = type
   const param = scalar(value.param)
   if (param) facts.param = param
+  const requestId = scalar(value.request_id) ?? scalar(value.requestId)
+  if (requestId) facts.requestId = requestId
   const detail = scalar(value.message) ?? scalar(value.msg) ?? scalar(value.detail)
     ?? scalar(value.description) ?? scalar(value.error_description)
   if (detail) facts.detail = detail
@@ -380,7 +384,7 @@ function mergeFacts(preferred: ProviderErrorFacts, fallback: ProviderErrorFacts)
  * streams send `{type:"error", error:{type, code:null, message, param}}`
  * instead of the flat event fields; a null code must not hide `type`/`message`.
  */
-function errorValueFacts(value: unknown, depth = 0): ProviderErrorFacts {
+export function errorValueFacts(value: unknown, depth = 0): ProviderErrorFacts {
   if (typeof value === 'string') return scalar(value) ? { detail: value } : {}
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
   const record = value as Record<string, unknown>
@@ -412,7 +416,10 @@ function unrecognizedEventDetail(event: ResponseEvent): string {
   }
   let encoded: string
   try {
-    encoded = JSON.stringify(target) ?? String(target)
+    // Unknown shapes can include an entire response. Suppress request content,
+    // auth fields and model output before building the bounded fallback.
+    const sensitive = /^(?:input|output|content|arguments|messages?|response|prompt|instructions|tools|image_url|encrypted_content|headers|body|request|payload|data|metadata|authorization|cookie|password|token|secret|api_key|access_token|refresh_token|id_token)$/i
+    encoded = JSON.stringify(target, (key, value) => sensitive.test(key) ? '[redacted]' : value) ?? String(target)
   } catch {
     encoded = String(target)
   }
@@ -468,6 +475,7 @@ export class ResponsesStreamTranslator {
   constructor(
     private readonly requestId?: string,
     private readonly expectedReplayKey?: string,
+    private readonly retryAfterMs?: number,
   ) {}
 
   private open(key: string, kind: OpenBlock['kind'], out: StreamChunk[], extra: Partial<OpenBlock> = {}): OpenBlock {
@@ -640,7 +648,8 @@ export class ResponsesStreamTranslator {
         const response = obj(event.response)
         const reason = str(obj(response.incomplete_details).reason) ?? 'unknown'
         if (reason !== 'max_output_tokens') {
-          throw providerError({ errorCode: `incomplete:${reason}`, detail: 'The response ended incomplete.', requestId: this.requestId })
+          throw providerError({ errorCode: `incomplete:${reason}`, detail: 'The response ended incomplete.',
+            event: 'response.incomplete', original: response.incomplete_details, requestId: this.requestId })
         }
         this.closeAll(out)
         const usage = usageFrom(response.usage)
@@ -651,7 +660,12 @@ export class ResponsesStreamTranslator {
       case 'response.failed':
       case 'error': {
         this.done = true
-        throw providerError({ ...streamErrorFacts(event), requestId: this.requestId })
+        const facts = streamErrorFacts(event)
+        const original = event.type === 'response.failed' ? obj(event.response).error : undefined
+        throw providerError({
+          ...facts, requestId: this.requestId ?? facts.requestId, retryAfterMs: this.retryAfterMs,
+          event: event.type, original: original ?? event.error ?? event,
+        })
       }
     }
     return out
@@ -663,6 +677,11 @@ function responseEventFrom(parsed: unknown, eventName: string | undefined): Resp
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined
   const record = parsed as Record<string, unknown>
   const ownType = str(record.type)
+  // Some SSE servers declare the event only on the event: line and put the
+  // provider error class in data.type. Never treat that as a successful frame.
+  if (eventName === 'error' && ownType && ownType !== 'error' && ownType !== 'response.failed') {
+    return { type: 'error', error: record }
+  }
   const type = ownType || (eventName && eventName !== 'message' ? eventName : undefined)
   if (type) return { ...record, type }
   return record.error !== undefined ? { ...record, type: 'error' } : undefined
@@ -677,8 +696,9 @@ export async function* translateStream(
   requestId: string | undefined,
   idleTimeoutMs: number,
   expectedReplayKey?: string,
+  retryAfterMs?: number,
 ): AsyncGenerator<StreamChunk> {
-  const translator = new ResponsesStreamTranslator(requestId, expectedReplayKey)
+  const translator = new ResponsesStreamTranslator(requestId, expectedReplayKey, retryAfterMs)
   const pending: ResponseEvent[] = []
   let malformed = false
   const parser = createParser({

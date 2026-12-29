@@ -30,7 +30,7 @@
 | T5 | ID token 伪造或混用 | `jose` 校验 RS256 签名（官方 JWKS）、`iss`、`aud`=颁发的 client_id、`exp`、`nonce`；限定算法为 RS256；回访账号的 `sub` 必须与所选账号一致；刷新返回的 ID token 同样验签并比对 `sub` | `oauth.test.ts` ID token 用例；集成测试：伪造签名、账号不一致 |
 | T6 | 注册不完整或 client_id 被替换 | 首次注册缺少颁发 ID → 拒绝；重授权回调带回不同 client_id → 拒绝；永不保存 `dynamic_agent_client` | 单元测试 + 集成测试 |
 | T7 | 无 plan 权限时仍发起推理 | 推理前必须有 `chatgpt.tokens.use.direct`，刷新后再检查一次 | 集成测试：缺少该 scope 时未发出任何 `/responses` 请求 |
-| T8 | 令牌经日志、错误、诊断泄露 | 日志只记录错误 code；所有外部文本经 `redact()`（JWT、Bearer、`*_token=`、JSON token 字段）并截断；`/siwc status` 不输出 token，client_id 截短；notice 中没有秘密 | `redact` 单元测试；集成测试检查 notice/status 输出 |
+| T8 | 令牌经日志、错误、诊断泄露 | 0.4.1 起仅采集失败请求的错误字段和选定限流响应头，不记录请求体或凭证；日志可关闭，默认 2 MiB 加一份轮转备份，转发前仍需检查上游消息；所有外部文本经 `redact()`（JWT、Bearer、`*_token=`、JSON token 字段）并截断；`/siwc status` 不输出 token，client_id 截短；notice 中没有秘密 | `redact` 单元测试；集成测试检查 notice/status 输出 |
 | T9 | 令牌出现在 URL 中 | token 只放在 `Authorization` 头；**不发送 `id_token_hint`**（它会让 ID token 出现在 UI 展示的 URL 中） | URL 构造单元测试 |
 | T10 | 跟随重定向时带上 Bearer | 所有 `fetch` 都设 `redirect: 'error'` | 代码审查 |
 | T11 | 配置被篡改，把 token 发往第三方 | 端点硬编码在 `OFFICIAL_ENDPOINTS`；插件配置只有上下文窗口和超时 | 代码审查 |

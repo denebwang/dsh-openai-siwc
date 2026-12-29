@@ -66,10 +66,23 @@ window.__ModuleLoader__.load({
       signOutFailed: 'Could not sign out.',
       confirmSignOut: 'Sign out of ChatGPT? This removes local tokens and tries to revoke the session.',
       keepSignedIn: 'Keep signed in',
+      requestLogGroup: 'Request diagnostics',
+      diagnosticsStale: 'Refresh failed. Showing the previous summary.',
+      diagnosticsUpdated: 'Diagnostics updated',
+      lastRequestError: 'Last request failure',
+      noRequestError: 'No failures recorded since the plugin loaded or credentials changed.',
+      sharingLimit: 'ChatGPT limited shared usage. This does not necessarily mean the plan is empty. Check the usage windows in ChatGPT.',
+      invalidPrompt: 'OpenAI rejected the prompt. Review the request and conversation context before revising it.',
+      providerDetail: 'Provider detail (redacted)',
+      requestId: 'Request ID',
+      logFile: 'Local error log',
+      logHelp: 'Created on the first failure. The log keeps redacted error fields, not requests. Refresh this page to update the summary.',
+      logFailed: 'The last error could not be saved. Check folder permissions and free disk space.',
+      logDisabled: 'Saving to disk is off. Only an in-memory summary is available.',
       quotaGroup: 'Plan balance',
       remainingQuota: 'Remaining ChatGPT plan balance',
       quotaUnavailable: 'Unavailable',
-      quotaUnavailableDetail: "OpenAI's Sign in with ChatGPT API does not currently expose remaining plan usage or reset times. This page does not estimate or display an unsupported number.",
+      quotaUnavailableDetail: "OpenAI's Sign in with ChatGPT API does not currently expose remaining plan usage or reset times. An app cap of 100% does not increase weekly or shared plan limits.",
       usageLink: 'View usage in ChatGPT',
       lastSignInError: 'Last sign-in error',
       catalogError: 'Model list error',
@@ -134,10 +147,23 @@ window.__ModuleLoader__.load({
       signOutFailed: '无法退出登录。',
       confirmSignOut: '确定退出 ChatGPT 登录？这会移除本地令牌并尝试撤销会话。',
       keepSignedIn: '保持登录',
+      requestLogGroup: '请求诊断',
+      diagnosticsStale: '刷新失败，当前显示上一次的诊断摘要。',
+      diagnosticsUpdated: '诊断已更新',
+      lastRequestError: '最近一次请求失败',
+      noRequestError: '插件加载或登录凭据更新后，尚未记录请求失败。',
+      sharingLimit: 'ChatGPT 限制了本次共享用量，不代表套餐已用尽。请在 ChatGPT 中核对各用量周期。',
+      invalidPrompt: 'OpenAI 拒绝了提示词。请检查请求内容和对话上下文，修改后再提交。',
+      providerDetail: '上游错误详情（已脱敏）',
+      requestId: '请求 ID',
+      logFile: '本地错误日志',
+      logHelp: '首次失败时创建，只保存脱敏错误信息，不保存请求正文。点击页面顶部的“刷新”更新摘要。',
+      logFailed: '最近一次错误未能写入日志，请检查目录权限和磁盘可用空间。',
+      logDisabled: '已关闭文件日志，仅在内存中保留最近一次失败的摘要。',
       quotaGroup: '套餐额度',
       remainingQuota: 'ChatGPT 套餐剩余额度',
       quotaUnavailable: '不可用',
-      quotaUnavailableDetail: 'OpenAI 的 Sign in with ChatGPT 接口目前不提供剩余额度或重置时间查询。此页面不会估算或显示未经官方支持的数字。',
+      quotaUnavailableDetail: 'OpenAI 的 Sign in with ChatGPT 接口目前不提供剩余额度或重置时间查询。应用限额 100% 仅表示可使用每周用量的最高比例，不会增加总用量或取消共享限制。',
       usageLink: '在 ChatGPT 中查看用量',
       lastSignInError: '上次登录错误',
       catalogError: '模型列表错误',
@@ -735,6 +761,18 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
 }
+.siwc-log-detail {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.siwc-log-detail summary {
+  cursor: pointer;
+}
+.siwc-log-detail .siwc-diagnostic-message {
+  white-space: pre-wrap;
+}
 .siwc-diagnostic-time {
   font-size: 12px;
   line-height: 18px;
@@ -837,7 +875,9 @@ window.__ModuleLoader__.load({
         let calls;
         try {
           await ctx.remote.$mount(REMOTE_CONTRIBUTION);
-          calls = ctx.get(`remote.${REMOTE_NAMESPACE}`) || ctx.remote[REMOTE_NAMESPACE];
+          calls = ctx.get(`remote:${REMOTE_NAMESPACE}`)
+            || ctx.get(`remote.${REMOTE_NAMESPACE}`) // Cordis 4.2 (DSH 0.3)
+            || ctx.remote[REMOTE_NAMESPACE];
           if (!calls) throw new Error(`Remote namespace ${REMOTE_NAMESPACE} was not installed.`);
         } catch (error) {
           mountError = errorMessage(error);
@@ -867,6 +907,7 @@ window.__ModuleLoader__.load({
           const previousFilterSaving = useRef(false);
           const focusAfterFilterReset = useRef(false);
           const filterLoadId = useRef(0);
+          const statusLoadId = useRef(0);
 
           const [status, setStatus] = useState({
             loading: true,
@@ -900,6 +941,7 @@ window.__ModuleLoader__.load({
           }, []);
 
           const loadStatus = useCallback(async (options) => {
+            const loadId = ++statusLoadId.current;
             if (!calls) {
               if (alive.current) {
                 setStatus({
@@ -923,7 +965,7 @@ window.__ModuleLoader__.load({
             try {
               result = await calls.getStatus();
             } catch (error) {
-              if (!alive.current) return;
+              if (!alive.current || statusLoadId.current !== loadId) return;
               setStatus((previous) => ({
                 ...previous,
                 loading: false,
@@ -932,7 +974,7 @@ window.__ModuleLoader__.load({
               }));
               return;
             }
-            if (!alive.current) return;
+            if (!alive.current || statusLoadId.current !== loadId) return;
             if (!result || result.ok !== true || !result.value || typeof result.value !== 'object') {
               const detail = result && result.ok === false ? errorMessage(result.error) : '';
               setStatus((previous) => ({
@@ -946,6 +988,7 @@ window.__ModuleLoader__.load({
             setStatus({
               loading: false,
               data: result.value,
+              updatedAt: Date.now(),
               error: null,
               mountUnavailable: false,
             });
@@ -1022,7 +1065,9 @@ window.__ModuleLoader__.load({
               saved: false,
             });
             setFilterDraft(hiddenModels);
-          }, [calls]);
+            // The parallel status read may have finished before this catalog error.
+            if (result.value.catalogError) await loadStatus();
+          }, [calls, loadStatus]);
 
           useEffect(() => {
             void loadStatus();
@@ -1905,6 +1950,41 @@ window.__ModuleLoader__.load({
             );
           };
 
+          const renderRequestLog = (log) => {
+            const last = log.last;
+            const hint = last?.code === 'SIWC_SHARING_LIMIT' ? t('sharingLimit')
+              : last?.code === 'SIWC_INVALID_PROMPT' ? t('invalidPrompt') : null;
+            const heading = `${headingId}-requests`;
+            const line = (text) => h('div', { className: 'siwc-diagnostic-message' }, text);
+            const label = (text) => h('div', { className: 'siwc-row-label' }, text);
+            const note = (text) => h('div', { className: 'siwc-row-description' }, text);
+            const row = (...children) => h('div', { className: 'siwc-row' },
+              h('div', { className: 'siwc-row-main' }, ...children));
+            return h('section', { className: 'siwc-group', 'aria-labelledby': heading },
+              h('h3', { id: heading, className: 'siwc-group-title' }, t('requestLogGroup')),
+              h('div', { className: 'siwc-diagnostic-time', role: 'status' },
+                status.loading ? t('refreshing') : status.error ? t('diagnosticsStale')
+                  : `${t('diagnosticsUpdated')} · ${formatTimestamp(status.updatedAt)}`),
+              h('div', { className: 'siwc-card' },
+                last ? row(
+                  label(t('lastRequestError')),
+                  note([formatTimestamp(last.at), last.model, `/v1/${last.route}`].filter(Boolean).join(' · ')),
+                  hint ? line(hint) : null,
+                  line([last.providerCode || last.code, last.providerType, last.param].filter(Boolean).join(' · ')),
+                  last.requestId ? line(`${t('requestId')}: ${last.requestId}`) : null,
+                  h('details', { className: 'siwc-log-detail' },
+                    h('summary', null, t('providerDetail')),
+                    line([last.httpStatus && `HTTP ${last.httpStatus}`, last.event, last.eventStatus, last.code].filter(Boolean).join(' · ')),
+                    line(last.message)),
+                ) : row(note(t('noRequestError'))),
+                row(label(t('logFile')),
+                  log.enabled ? line(log.path) : null,
+                  note(t(log.enabled ? 'logHelp' : 'logDisabled')),
+                  log.enabled && last?.saved === false ? h('div', { role: 'alert' }, t('logFailed')) : null),
+              ),
+            );
+          };
+
           const renderQuotaGroup = () => {
             const usageUrl =
               typeof data.usageUrl === 'string' && /^https:\/\/(?:[\w-]+\.)*chatgpt\.com\//i.test(data.usageUrl)
@@ -1980,8 +2060,9 @@ window.__ModuleLoader__.load({
               alerts.length ? h('div', { className: 'siwc-notices' }, alerts) : null,
               initialNode,
               data ? renderAccountGroup() : null,
-              calls && (filter.loading || filter.data || filter.error) ? renderModelFilterGroup() : null,
+              data?.requestLog ? renderRequestLog(data.requestLog) : null,
               data ? renderQuotaGroup() : null,
+              calls && (filter.loading || filter.data || filter.error) ? renderModelFilterGroup() : null,
             ),
           );
         }

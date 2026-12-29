@@ -23,8 +23,10 @@ import { providerError, requestIdOf, retryAfterMs } from './errors.ts'
 import { normalizeHiddenModels } from './model-filter.ts'
 import type { SiwcEndpoints } from './protocol.ts'
 import { redact } from './redact.ts'
+import { RequestLog } from './request-log.ts'
 import {
   buildResponsesBody,
+  errorValueFacts,
   projectRequest,
   replayKey,
   retainedImages,
@@ -43,6 +45,7 @@ export interface AdapterConfig {
   /** Per-model overrides keyed by model slug. */
   models: Record<string, { contextWindow?: number }>
   streamIdleTimeoutMs: number
+  errorLogging: boolean
   /** Base64 image bytes one request may carry before older images must be offloaded. */
   maxRequestImageBytes: number
   /** Exact model slugs to omit from the advertised DSH catalog; read on every listing. */
@@ -117,26 +120,26 @@ export function parseModelList(json: unknown): CatalogModel[] {
 }
 
 async function errorFromResponse(res: Response): Promise<LlmError> {
-  const requestId = requestIdOf(res.headers)
-  let errorCode: string | undefined
-  let param: string | undefined
-  let detail: string | undefined
+  let payload: unknown
   try {
-    const json = (await res.json()) as { error?: { code?: unknown; param?: unknown; message?: unknown }; detail?: unknown }
-    if (json.error && typeof json.error === 'object') {
-      errorCode = typeof json.error.code === 'string' ? json.error.code : undefined
-      param = typeof json.error.param === 'string' ? json.error.param : undefined
-      detail = typeof json.error.message === 'string' ? json.error.message : undefined
-    } else if (typeof json.detail === 'string') {
-      detail = json.detail
+    const text = await res.text()
+    try { payload = JSON.parse(text) } catch {
+      // A proxy HTML page may contain a login form or script. Never log it.
+      if (!text.trimStart().startsWith('<')) payload = text
     }
-  } catch {}
-  return providerError({ status: res.status, errorCode, param, detail, requestId, retryAfterMs: retryAfterMs(res.headers.get('retry-after')) })
+  } catch { /* A body read failure must not hide the HTTP status or request id. */ }
+  const envelope = payload && typeof payload === 'object' ? payload as Record<string, unknown> : undefined
+  const facts = errorValueFacts(payload)
+  return providerError({
+    ...facts, status: res.status, requestId: requestIdOf(res.headers) ?? facts.requestId,
+    original: envelope?.error ?? payload, retryAfterMs: retryAfterMs(res.headers.get('retry-after')),
+  })
 }
 
 export class SiwcAdapter extends LlmAdapter {
   private catalog: CatalogCache | undefined
   private warnedMaxTokens = false
+  readonly requestLog: RequestLog
   /** Last catalog failure, surfaced by diagnostics. */
   lastCatalogError: string | undefined
 
@@ -149,6 +152,7 @@ export class SiwcAdapter extends LlmAdapter {
     private readonly attachments: () => AttachmentStore | undefined = () => undefined,
   ) {
     super()
+    this.requestLog = new RequestLog(config.errorLogging)
   }
 
   override providerInfo(provider: string): LlmProviderInfo {
@@ -187,12 +191,20 @@ export class SiwcAdapter extends LlmAdapter {
     const current = await this.session.current()
     const owner = current ? `${current.clientId}:${current.subject}` : ''
     if (this.catalog && this.catalog.owner === owner) return this.catalog.models
-    const res = await this.send(`${this.endpoints.apiBase}/models`, { headers: { accept: 'application/json' } }, signal)
-    if (!res.ok) throw await errorFromResponse(res)
-    const models = parseModelList(await res.json())
-    this.catalog = { owner, models }
-    this.lastCatalogError = undefined
-    return models
+    let res: Response | undefined
+    try {
+      res = await this.send(`${this.endpoints.apiBase}/models`, { headers: { accept: 'application/json' } }, signal)
+      if (!res.ok) throw await errorFromResponse(res)
+      const models = parseModelList(await res.json())
+      this.catalog = { owner, models }
+      this.lastCatalogError = undefined
+      return models
+    } catch (error) {
+      if (!signal?.aborted && !(error instanceof LlmError && error.code === 'MISSING_CREDENTIAL')) {
+        await this.requestLog.record('models', error, res)
+      }
+      throw error
+    }
   }
 
   /**
@@ -313,20 +325,28 @@ export class SiwcAdapter extends LlmAdapter {
     const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'text/event-stream' }
     // The ChatGPT plan route derives prompt-cache affinity from the session-id header, not the body key alone.
     if (body.prompt_cache_key !== undefined) headers['session-id'] = body.prompt_cache_key
-    const res = await this.send(`${this.endpoints.apiBase}/responses`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-    }, options.signal)
-    if (!res.ok) throw await errorFromResponse(res)
-    const requestId = requestIdOf(res.headers)
-    // The live endpoint streams SSE without any Content-Type, so only an explicit non-SSE
-    // type is refused; the parser and the response.completed rule guard everything else.
-    const contentType = res.headers.get('content-type')
-    if (!res.body || (contentType && !contentType.includes('text/event-stream'))) {
-      await res.body?.cancel()
-      throw providerError({ status: res.status, detail: `expected an event stream, got ${contentType ?? 'no body'}`, requestId })
+    let res: Response | undefined
+    try {
+      res = await this.send(`${this.endpoints.apiBase}/responses`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      }, options.signal)
+      if (!res.ok) throw await errorFromResponse(res)
+      const requestId = requestIdOf(res.headers)
+      // The live endpoint streams SSE without any Content-Type, so only an explicit non-SSE
+      // type is refused; the parser and the response.completed rule guard everything else.
+      const contentType = res.headers.get('content-type')
+      if (!res.body || (contentType && !contentType.includes('text/event-stream'))) {
+        await res.body?.cancel()
+        throw providerError({ status: res.status, detail: `expected an event stream, got ${contentType ?? 'no body'}`, requestId })
+      }
+      yield* translateStream(res.body, requestId, this.config.streamIdleTimeoutMs, key, retryAfterMs(res.headers.get('retry-after')))
+    } catch (error) {
+      if (!options.signal?.aborted && !(error instanceof LlmError && error.code === 'MISSING_CREDENTIAL')) {
+        await this.requestLog.record('responses', error, res, options.model, options.purpose)
+      }
+      throw error
     }
-    yield* translateStream(res.body, requestId, this.config.streamIdleTimeoutMs, key)
   }
 }

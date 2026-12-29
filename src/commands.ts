@@ -14,6 +14,7 @@ import { hasPlanUsage } from './oauth.ts'
 import { PLAN_USAGE_SCOPE, USAGE_SETTINGS_URL } from './protocol.ts'
 import { redact } from './redact.ts'
 import type { SiwcSession } from './session.ts'
+import type { LogStatus } from './request-log.ts'
 
 const shorten = (id: string) => (id.length > 14 ? `${id.slice(0, 10)}…${id.slice(-4)}` : id)
 
@@ -25,6 +26,7 @@ export interface StatusFacts {
   planUsage?: boolean
   expiresInSeconds?: number
   hasRefreshToken?: boolean
+  requestLog?: LogStatus
   catalogError?: string
   lastSignInError?: { at: string; message: string }
 }
@@ -44,6 +46,13 @@ export function formatStatus(f: StatusFacts): string {
       `; refresh token ${f.hasRefreshToken ? 'present' : 'missing'}`,
     `Usage: ${USAGE_SETTINGS_URL}`,
   ]
+  const log = f.requestLog
+  if (log) lines.push(`Request error log: ${log.enabled ? log.path : 'disabled'}`)
+  if (log?.last) {
+    const last = log.last
+    lines.push(`Last request failure: ${[last.at, last.model, last.providerCode ?? last.code, last.requestId].filter(Boolean).join(' · ')}`)
+    if (log.enabled && last.saved === false) lines.push('Could not save this failure to the log file.')
+  }
   if (f.catalogError) lines.push(`Last model-list error: ${f.catalogError}`)
   return lines.join('\n') + failure
 }
@@ -55,6 +64,7 @@ export async function readStatusFacts(session: SiwcSession, adapter: SiwcAdapter
   if (!s) return { signedIn: false, catalogError: adapter.lastCatalogError, lastSignInError }
   return {
     signedIn: true,
+    requestLog: adapter.requestLog.status(),
     email: s.email,
     clientId: s.clientId,
     scopes: s.scopes,

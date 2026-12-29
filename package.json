@@ -1,7 +1,7 @@
 {
   "name": "@hackforjoy/dsh-openai-siwc",
   "description": "Independently maintained fork of @hackforjoy/dsh-openai-siwc: DeepSeek Harness (DSH) LLM provider using OpenAI Sign in with ChatGPT (ChatGPT plan usage for open-source clients). Based on the original plugin by kai-xx and contributors. Not affiliated with OpenAI or DeepSeek.",
-  "version": "0.4.0",
+  "version": "0.4.2",
   "license": "MIT",
   "author": "kai-xx (https://github.com/kai-xx)",
   "contributors": [
@@ -58,7 +58,7 @@
   ],
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.3.0-rc.2 <0.4.0-0"
+    "dsh": "^0.3.0-rc.5 || ^0.4.0-rc.1"
   },
   "packageManager": "pnpm@11.21.0",
   "publishConfig": {
@@ -66,7 +66,7 @@
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
-    "build": "rm -rf lib && tsc -p tsconfig.build.json",
+    "build": "node -e \"require('node:fs').rmSync('lib', {recursive:true, force:true})\" && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm test && pnpm build",
@@ -92,14 +92,15 @@
     "jose": "6.2.12"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-attachment": ">=0.3.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-authorization": ">=0.3.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-commands": ">=0.3.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-credentials": ">=0.3.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-llm": ">=0.3.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/dsh-typert-protocol": ">=0.3.0-rc.2 <0.4.0-0",
-    "@deepseek-ai/schemastery": "~3.20.0"
+    "@deepseek-ai/cordis": "~4.2.0 || ~4.3.0",
+    "@deepseek-ai/dsh-attachment": "^0.3.0-rc.5 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-authorization": "^0.3.0-rc.5 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-commands": "^0.3.0-rc.5 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-credentials": "^0.3.0-rc.5 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-home-paths": "^0.3.0-rc.5 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "^0.3.0-rc.5 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-typert-protocol": "^0.3.0-rc.5 || ^0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "~3.20.0 || ~3.21.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-commands": {
@@ -107,22 +108,22 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/dsh-api-gateway": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-api-remote-access": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-atomic-write": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-attachment": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-attachment-local": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-authorization": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-commands": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-credentials": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-credentials-local": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-home-paths": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-launch-environment": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.2",
-    "@deepseek-ai/dsh-typert-registry": "0.3.0-rc.2",
-    "@deepseek-ai/schemastery": "3.20.0",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-api-gateway": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-api-remote-access": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-atomic-write": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-attachment": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-attachment-local": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-authorization": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-commands": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-credentials": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-credentials-local": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-home-paths": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-launch-environment": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-typert-protocol": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-typert-registry": "0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "3.21.0",
     "@types/node": "24.19.2",
     "typescript": "6.0.3",
     "vitest": "5.0.3"

@@ -6,7 +6,7 @@
  * must not be repeated maps outside it. Messages carry codes/types, status,
  * request id and official guidance — never a response body verbatim.
  */
-import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, QUOTA_EXCEEDED_CODE, isContextWindowExceededError } from '@deepseek-ai/dsh-llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, isContextWindowExceededError } from '@deepseek-ai/dsh-llm'
 import type { ProviderRequestId } from '@deepseek-ai/dsh-llm'
 import { USAGE_SETTINGS_URL } from './protocol.ts'
 import { redact } from './redact.ts'
@@ -20,13 +20,19 @@ interface Mapping {
 
 /** Structured Responses `error.code` values documented for ChatGPT plan usage. */
 const STRUCTURED: Record<string, Mapping> = {
+  invalid_prompt: {
+    code: 'SIWC_INVALID_PROMPT',
+    advice: 'OpenAI rejected this prompt. Review the request and its conversation context before sending a revised prompt.',
+  },
   subscription_sharing_user_not_eligible: {
     code: 'SIWC_NOT_ELIGIBLE',
     advice: 'ChatGPT plan usage is not available for this user, workspace, or policy.',
   },
   subscription_sharing_usage_limit_exceeded: {
-    code: QUOTA_EXCEEDED_CODE,
-    advice: `ChatGPT plan usage limit reached for this app. Review usage at ${USAGE_SETTINGS_URL}.`,
+    // The generic QUOTA UI hides provider detail and implies account exhaustion.
+    // This limit does not identify a scope or reset time. Do not retry it.
+    code: 'SIWC_SHARING_LIMIT',
+    advice: `OpenAI reported a ChatGPT subscription sharing limit, not necessarily an empty plan. Pause requests and check usage windows and app limits at ${USAGE_SETTINGS_URL}.`,
   },
   subscription_sharing_usage_unavailable: {
     code: 'SERVER',
@@ -81,6 +87,16 @@ export interface ProviderErrorFacts {
   detail?: string
   requestId?: string
   retryAfterMs?: number
+  event?: 'error' | 'response.failed' | 'response.incomplete'
+  /** Only the upstream error, never a response or request envelope. */
+  original?: unknown
+}
+
+// Never attach a raw payload to the serializable DSH failure. The adapter
+// projects these fields into its restricted local log before rethrowing.
+const providerDetails = new WeakMap<LlmError, ProviderErrorFacts>()
+export function providerFacts(error: LlmError): ProviderErrorFacts | undefined {
+  return providerDetails.get(error)
 }
 
 function byStatus(status: number | undefined): Mapping {
@@ -106,9 +122,12 @@ function byStatus(status: number | undefined): Mapping {
 export function providerError(f: ProviderErrorFacts): LlmError {
   const detail = f.detail ? redact(f.detail) : ''
   const mappingFor = (code: string | undefined): Mapping | undefined =>
-    code === undefined ? undefined : STRUCTURED[code] ?? GENERIC_PROVIDER_ERRORS[code]
-  let mapping = mappingFor(f.errorCode) ?? mappingFor(f.errorType) ?? byStatus(f.status)
-  if (isContextWindowExceededError(`${f.errorCode ?? ''} ${f.errorType ?? ''} ${detail}`)) {
+    code === undefined ? undefined
+      : Object.hasOwn(STRUCTURED, code) ? STRUCTURED[code]
+        : Object.hasOwn(GENERIC_PROVIDER_ERRORS, code) ? GENERIC_PROVIDER_ERRORS[code] : undefined
+  const known = mappingFor(f.errorCode) ?? mappingFor(f.errorType)
+  let mapping = known ?? byStatus(f.status)
+  if (!known && isContextWindowExceededError(`${f.errorCode ?? ''} ${f.errorType ?? ''} ${detail}`)) {
     mapping = { code: CONTEXT_WINDOW_EXCEEDED_CODE, advice: 'The conversation exceeds the model context window.' }
   }
   const errorType = f.errorType && f.errorType !== f.errorCode ? f.errorType : undefined
@@ -120,13 +139,15 @@ export function providerError(f: ProviderErrorFacts): LlmError {
     f.requestId && `request id ${redact(f.requestId)}`,
   ].filter(Boolean).join(', ')
   const message = `ChatGPT plan request failed${facts ? ` (${facts})` : ''}: ${mapping.advice}${detail ? ` Detail: ${detail}` : ''}`
-  return LlmError.fromFailure({
+  const error = LlmError.fromFailure({
     message,
     code: mapping.code,
     status: f.status,
-    requestId: f.requestId ? (f.requestId as ProviderRequestId) : undefined,
+    requestId: f.requestId ? (redact(f.requestId) as ProviderRequestId) : undefined,
     providerRetryAfterMs: f.retryAfterMs && f.retryAfterMs > 0 ? f.retryAfterMs : undefined,
   })
+  providerDetails.set(error, f)
+  return error
 }
 
 /**
@@ -134,7 +155,8 @@ export function providerError(f: ProviderErrorFacts): LlmError {
  * `x-oai-request-id`; the auth docs name `openai-request-id` / `x-request-id`.
  */
 export function requestIdOf(headers: Headers): string | undefined {
-  return headers.get('x-oai-request-id') ?? headers.get('openai-request-id') ?? headers.get('x-request-id') ?? undefined
+  const id = headers.get('x-oai-request-id') ?? headers.get('openai-request-id') ?? headers.get('x-request-id')
+  return id ? redact(id, 256) : undefined
 }
 
 /** Parse `retry-after` seconds or HTTP date into milliseconds. */

@@ -17,6 +17,7 @@ import { normalizeHiddenModels, type ModelFilterController } from './model-filte
 import { USAGE_SETTINGS_URL } from './protocol.ts'
 import { redact } from './redact.ts'
 import type { SiwcSession } from './session.ts'
+import type { LogStatus } from './request-log.ts'
 
 /** Cordis service key and Remote namespace used by the settings Client. */
 export const UI_NAMESPACE = 'openaiSiwc'
@@ -41,6 +42,7 @@ export interface SiwcUiStatus {
   hasRefreshToken?: boolean
   lastSignInError?: { at: string; message: string }
   catalogError?: string
+  requestLog: LogStatus
   quota: SiwcUiQuota
   usageUrl: string
 }
@@ -132,6 +134,7 @@ export class SiwcUiRemote extends TypertRemoteService {
       ...(facts.hasRefreshToken === undefined ? {} : { hasRefreshToken: facts.hasRefreshToken }),
       ...(facts.lastSignInError === undefined ? {} : { lastSignInError: facts.lastSignInError }),
       ...(facts.catalogError === undefined ? {} : { catalogError: facts.catalogError }),
+      requestLog: this.deps.adapter.requestLog.status(),
       quota: { available: false, reason: 'unsupported' },
       usageUrl: USAGE_SETTINGS_URL,
     }

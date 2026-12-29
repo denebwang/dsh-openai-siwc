@@ -135,9 +135,18 @@ describe('buildResponsesBody', () => {
     expect(JSON.stringify(body.input)).not.toContain('input_image')
   })
 
+  it('does not let Responses make optional DSH filters required', () => {
+    const parameters = {
+      type: 'object', properties: { query: { type: 'string' }, session_ids: { type: 'array', items: { type: 'string' } } },
+      required: ['query'], additionalProperties: false,
+    }
+    const body = buildResponsesBody(req({ tools: [{ name: 'search', description: 'Search', parameters }] }))
+    expect(body.tools?.[0]?.tools).toMatchObject([{ strict: false, parameters: { required: ['query'] } }])
+  })
+
   it('groups tools in one namespace', () => {
     const body = buildResponsesBody(req({ tools: [{ name: 'ls', description: 'List', parameters: { type: 'object' } }] }))
-    expect(body.tools).toEqual([{ type: 'namespace', name: 'dsh', description: expect.any(String), tools: [{ type: 'function', name: 'ls', description: 'List', parameters: { type: 'object' } }] }])
+    expect(body.tools).toEqual([{ type: 'namespace', name: 'dsh', description: expect.any(String), tools: [{ type: 'function', strict: false, name: 'ls', description: 'List', parameters: { type: 'object' } }] }])
   })
 
   it('keeps deferred tools out of top-level body.tools and emits additional_tools in place', () => {
@@ -162,7 +171,7 @@ describe('buildResponsesBody', () => {
       type: 'namespace',
       name: 'dsh',
       description: expect.any(String),
-      tools: [{ type: 'function', name: 'ls', description: 'List', parameters: { type: 'object' } }],
+      tools: [{ type: 'function', strict: false, name: 'ls', description: 'List', parameters: { type: 'object' } }],
     }])
     expect(body.input.slice(1)).toEqual([
       {
@@ -172,7 +181,7 @@ describe('buildResponsesBody', () => {
           type: 'namespace',
           name: 'dsh',
           description: expect.any(String),
-          tools: [{ type: 'function', name: 'grep', description: 'Search', parameters: { type: 'object' } }],
+          tools: [{ type: 'function', strict: false, name: 'grep', description: 'Search', parameters: { type: 'object' } }],
         }],
       },
       { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'grep is now available' }] },
@@ -271,6 +280,12 @@ describe('ResponsesStreamTranslator', () => {
       }))
   })
 
+  it('does not echo input, output or credentials in unrecognized payloads', () => {
+    expect(() => run([{ type: 'error', error: {
+      input: [{ text: 'secret-input' }], output: ['secret-output'], headers: { Cookie: 'secret-cookie' },
+    } }])).toThrow(expect.objectContaining({ message: expect.not.stringContaining('secret-') }))
+  })
+
   it('keeps a flat error message even when its code is null', () => {
     expect(() => run([{ type: 'error', code: null, message: 'The model backend failed.', param: null }]))
       .toThrow(expect.objectContaining({
@@ -323,6 +338,19 @@ describe('translateStream', () => {
       },
     })
     await expect(collect(translateStream(bad, 'r', 1000))).rejects.toThrow(/malformed stream event/)
+  })
+
+  it.each([
+    ['invalid_prompt', 'SIWC_INVALID_PROMPT'],
+    ['subscription_sharing_usage_limit_exceeded', 'SIWC_SHARING_LIMIT'],
+    ['rate_limit_exceeded', 'RATE_LIMIT'],
+  ])('handles event: error with a direct provider type and the frame request ID (%s)', async (code, expected) => {
+    const frame = { code, type: 'invalid_request_error', message: 'Upstream detail', request_id: 'req_frame' }
+    const body = new Response(`event: error\ndata: ${JSON.stringify(frame)}\n\n`).body!
+    await expect(collect(translateStream(body, undefined, 1000, undefined, 1234))).rejects.toMatchObject({
+      code: expected, failure: { requestId: 'req_frame', providerRetryAfterMs: 1234 },
+      message: expect.stringContaining('type=invalid_request_error'),
+    })
   })
 
   it('surfaces a nested SSE error event with its original message', async () => {

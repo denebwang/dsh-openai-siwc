@@ -19,7 +19,7 @@ interface LoadedClient {
 }
 
 describe('settings Client module contract', () => {
-  it('mounts its Remote contribution in the real Typert registry and registers both settings slots', async () => {
+  it.each(['remote:openaiSiwc', 'remote.openaiSiwc'])('resolves %s, mounts the Typert contribution and registers both settings slots', async (serviceKey) => {
     const source = await readFile(new URL('../../client.js', import.meta.url), 'utf8')
     const entries: LoadedClient[] = []
     const globals = globalThis as unknown as { window?: unknown }
@@ -33,7 +33,7 @@ describe('settings Client module contract', () => {
     }
 
     try {
-      await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+      await import(`data:text/javascript;base64,${Buffer.from(source + '\n// ' + serviceKey).toString('base64')}`)
       expect(entries).toHaveLength(1)
       expect(entries[0]!.id).toBe('@hackforjoy/dsh-openai-siwc')
 
@@ -61,6 +61,7 @@ describe('settings Client module contract', () => {
         login: async () => ({ ok: true, value: {} }),
         logout: async () => ({ ok: true, value: {} }),
       }
+      const lookups: string[] = []
       const ctx = {
         effect: (callback: () => unknown) => {
           callback()
@@ -77,7 +78,10 @@ describe('settings Client module contract', () => {
             return async () => {}
           },
         },
-        get: (key: string) => (key === 'remote.openaiSiwc' ? calls : undefined),
+        get: (key: string) => {
+          lookups.push(key)
+          return key === serviceKey ? calls : undefined
+        },
         slots: {
           inject: (_name: string, callback: () => unknown) => {
             callback()
@@ -90,6 +94,7 @@ describe('settings Client module contract', () => {
       }
 
       await plugin.apply(ctx)
+      expect(lookups).toEqual(serviceKey.includes(':') ? [serviceKey] : ['remote:openaiSiwc', serviceKey])
       expect(slots).toEqual([
         { name: 'settings.section', id: 'openai-siwc' },
         { name: 'settings.section.icon', id: 'openai-siwc' },

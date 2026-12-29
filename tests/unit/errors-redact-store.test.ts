@@ -9,7 +9,8 @@ import { formatStatus } from '../../src/commands.ts'
 describe('providerError mapping (errors-and-recovery)', () => {
   it.each([
     ['subscription_sharing_user_not_eligible', 403, 'SIWC_NOT_ELIGIBLE'],
-    ['subscription_sharing_usage_limit_exceeded', 429, 'QUOTA'],
+    ['subscription_sharing_usage_limit_exceeded', 429, 'SIWC_SHARING_LIMIT'],
+    ['invalid_prompt', 400, 'SIWC_INVALID_PROMPT'],
     ['subscription_sharing_usage_unavailable', 503, 'SERVER'],
     ['subscription_sharing_unsupported_capability', 400, 'SIWC_UNSUPPORTED_CAPABILITY'],
     ['subscription_sharing_route_not_supported', 403, 'SIWC_ROUTE_NOT_SUPPORTED'],
@@ -30,6 +31,16 @@ describe('providerError mapping (errors-and-recovery)', () => {
     [400, 'SIWC_REQUEST_REJECTED'],
   ])('falls back to HTTP %i → %s', (status, code) => {
     expect(providerError({ status }).code).toBe(code)
+  })
+
+  it('keeps specific non-retryable prompt and sharing codes ahead of generic status and wording', () => {
+    const e = providerError({ errorCode: 'invalid_prompt', errorType: 'invalid_request_error', detail: 'Invalid prompt: your prompt was flagged as potentially violating our usage policy.' })
+    expect(e.code).toBe('SIWC_INVALID_PROMPT')
+    expect(e.message).toContain('OpenAI rejected this prompt')
+    expect(e.message).not.toContain('without a recognized code')
+    expect(providerError({ errorType: 'subscription_sharing_usage_limit_exceeded', status: 429 }).code).toBe('SIWC_SHARING_LIMIT')
+    expect(providerError({ errorCode: 'invalid_prompt', detail: 'context length exceeded' }).code).toBe('SIWC_INVALID_PROMPT')
+    expect(providerError({ errorCode: 'toString', status: 429 }).code).toBe('RATE_LIMIT')
   })
 
   it('recognizes context overflow', () => {

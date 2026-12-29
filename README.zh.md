@@ -17,7 +17,7 @@
 ## 使用条件
 
 - OpenAI 官方说明：ChatGPT plan usage 面向**合格的 ChatGPT Plus / Pro 用户**，适用于开源、本地运行的应用。不符合资格的账号（例如 ChatGPT Free）在登录的换码阶段就会被拒绝（`invalid_grant`）。
-- 兼容性：DSH **0.3.0-rc.2 至 0.3.x**（`engines.dsh` `>=0.3.0-rc.2 <0.4.0-0`，`@deepseek-ai/cordis ~4.2.0`，`@deepseek-ai/schemastery ~3.20.0`）；Node.js ≥ 22（DSH 0.3 本身要求 Node.js 24.22.3+ 或 26.13.1+）。已针对 DSH 0.3.0-rc.2 SDK 完成类型检查和测试。DSH SDK 仍是预发布版本，次版本之间可能存在不兼容变更，因此范围止于 0.4.0 之前，DSH 每次次版本升级后都会发布对应的插件版本。
+- 兼容性：DSH `^0.3.0-rc.5 || ^0.4.0-rc.1`，分别搭配 Cordis 4.2/4.3 和 Schemastery 3.20/3.21。请使用 DSH 支持的 Node.js 版本（插件最低要求为 22）。插件 0.4.2 已在两个基线 SDK 上通过类型检查和模拟 OpenAI 服务测试。设置页优先使用 `remote:openaiSiwc`，在 DSH 0.3 上回退到旧服务键，无需迁移配置。
 - Plus 用户的 5 小时用量上限在所有使用 ChatGPT plan 的应用间共享。用量与授权管理：<https://chatgpt.com/settings/usage>。
 
 ## 安装
@@ -55,6 +55,7 @@ DSH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" 
     hiddenModels:
       - model-slug-to-hide
       - another-model-slug         # 精确模型 ID；修改无需重启即可生效
+    errorLogging: true               # 将脱敏的请求错误记录到本地
     streamIdleTimeoutMs: 300000      # 流式响应允许的最长静默时间
     maxRequestImageBytes: 20971520   # 单个请求的 base64 图片上限，超出时由 DSH 卸载最早的图片
 ```
@@ -136,7 +137,8 @@ OpenAI 端点**不可配置**（防止 token 被发往其他地址）。
 | 登录报 "declined in the browser" | 在浏览器中拒绝了授权。可以重新登录并允许，或改用其他 provider（例如你自己的 API key） |
 | 登录报 "Registration incomplete" | 回调中没有颁发的 client_id。重新登录 |
 | 登录报 "ID token failed validation" | ID token 未通过签名或 claim 校验，插件拒绝保存。检查系统时间后重试 |
-| `QUOTA`（`subscription_sharing_usage_limit_exceeded`） | 达到 ChatGPT plan 的用量上限（可能是这个 app 单独的上限）。在 <https://chatgpt.com/settings/usage> 查看。插件不会自动重试 |
+| `SIWC_INVALID_PROMPT`（`invalid_prompt`） | OpenAI 拒绝了提示词。请结合上游详情检查请求和上下文，修改后再提交。不会自动重试。 |
+| `SIWC_SHARING_LIMIT`（`subscription_sharing_usage_limit_exceeded`） | 暂停请求，在 <https://chatgpt.com/settings/usage> 核对相应周期。仅凭此错误无法断定整个套餐已耗尽或推断重置时间。不会自动重试。 |
 | `SIWC_NOT_ELIGIBLE` | 该用户、workspace 或策略不支持 plan usage。不会重试 |
 | `SIWC_UNSUPPORTED_CAPABILITY` | 请求中包含不支持的输入、工具或模型；错误信息里的 `param=` 指出了具体是哪一项 |
 | `AUTH`（401） | token 或权限未被接受。先执行 `/siwc status`；只有当会话确认已被撤销时才需要重新登录 |
@@ -147,6 +149,12 @@ OpenAI 端点**不可配置**（防止 token 被发往其他地址）。
 | 模型列表为空 | 未登录，或拉取失败；`/siwc status` 会显示最近一次错误 |
 
 所有错误消息都包含可用的 HTTP 状态、提供方的错误 code/type、OpenAI 的 request id（如果有）和脱敏后的提供方详情，但不包含任何 token。
+
+### 请求诊断
+
+在 **设置 → OpenAI SIWC → 请求诊断** 中点“刷新”，或运行 `/siwc status`。页面摘要显示插件加载或登录凭据更新后的最近一次失败，不表示仍在受限。应用限额 100% 只是允许该应用最多使用每周用量的 100%，不会预留额度、提高套餐总限额或自动启用付费额度。详见 [OpenAI 的用量说明](https://help.openai.com/zh-hans-cn/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites)。
+
+`errorLogging` 默认开启。模型列表或推理请求首次失败后创建 `$DSH_HOME/state/openai-siwc/errors.jsonl`（默认为 `~/.dsh/state/openai-siwc/errors.jsonl`）。每行一条，包含 UTC 时间、接口、可用的模型、请求 ID、实际 HTTP 状态、流事件和流内状态、上游错误码和类型、脱敏的原始错误字段，以及服务端提供的部分限额和重试响应头。HTTP 200 仅说明流已建立，不代表流最终成功。通用限流响应头不等于订阅额度。`original` 中的原始消息最多保留 16,384 个字符，摘要上限为 500。不会收集请求正文、正常模型输出、全部请求头或 OAuth 交换记录。上游错误可能回显敏感片段，转发前请检查。单文件 2 MiB，另保留一份 `.1` 备份。设置 `errorLogging: false` 可停写，不会删除已有文件；写入异常也不会覆盖原始错误。
 
 ## 开发
 

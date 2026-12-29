@@ -17,7 +17,7 @@ It is **not**:
 ## Requirements
 
 - Per OpenAI, ChatGPT plan usage is for **eligible ChatGPT Plus / Pro users** in open-source, locally run apps. An ineligible account (for example ChatGPT Free) is refused during sign-in, at the code exchange (`invalid_grant`).
-- Compatibility: DSH **0.3.0-rc.2 through 0.3.x** (`engines.dsh` `>=0.3.0-rc.2 <0.4.0-0`, `@deepseek-ai/cordis ~4.2.0`, `@deepseek-ai/schemastery ~3.20.0`); Node.js ≥ 22 (DSH 0.3 itself requires Node.js 24.22.3+ or 26.13.1+). Typechecked and tested against the DSH 0.3.0-rc.2 SDK. The DSH SDK is still pre-release and can change incompatibly between minor versions, so the range stops before 0.4.0 and a matching plugin release follows each DSH minor update.
+- Compatibility: DSH `^0.3.0-rc.5 || ^0.4.0-rc.1` with Cordis 4.2/4.3 and Schemastery 3.20/3.21 respectively. Use a Node.js version supported by DSH (plugin minimum: 22). Version 0.4.2 was typechecked and tested against both SDK baselines with mock OpenAI endpoints. The settings page prefers `remote:openaiSiwc` and falls back to the DSH 0.3 service key. No profile changes are required.
 - For Plus users, the five-hour usage limit is shared across every app that uses the ChatGPT plan. Manage usage and app access at <https://chatgpt.com/settings/usage>.
 
 ## Install
@@ -55,6 +55,7 @@ Override by id in the profile's `cordis.patch.yml`:
     hiddenModels:
       - model-slug-to-hide
       - another-model-slug         # exact model ids; changes apply live
+    errorLogging: true               # write redacted request errors locally
     streamIdleTimeoutMs: 300000      # longest silence tolerated on an open stream
     maxRequestImageBytes: 20971520   # base64 image budget per request; DSH offloads the oldest images beyond it
 ```
@@ -136,7 +137,8 @@ Refresh runs inside DSH's cross-process exclusive write, so several DSH processe
 | Sign-in reports "declined in the browser" | Authorization was declined. Sign in again and allow it, or use another provider (such as your own API key) |
 | Sign-in reports "Registration incomplete" | The callback carried no issued client_id. Sign in again |
 | Sign-in reports "ID token failed validation" | The ID token failed signature or claim checks and was not stored. Check the system clock and retry |
-| `QUOTA` (`subscription_sharing_usage_limit_exceeded`) | ChatGPT plan usage limit reached (possibly a per-app limit). See <https://chatgpt.com/settings/usage>. Not retried automatically |
+| `SIWC_INVALID_PROMPT` (`invalid_prompt`) | OpenAI rejected the prompt. Review the provider detail and conversation context before submitting a revised request. No automatic retry. |
+| `SIWC_SHARING_LIMIT` (`subscription_sharing_usage_limit_exceeded`) | Pause requests and check the applicable windows at <https://chatgpt.com/settings/usage>. This code alone does not establish an empty plan or reset time. No automatic retry. |
 | `SIWC_NOT_ELIGIBLE` | Plan usage is unavailable for this user, workspace, or policy. Not retried |
 | `SIWC_UNSUPPORTED_CAPABILITY` | The request used an unsupported input, tool, or model; `param=` in the message names it |
 | `AUTH` (401) | The token or permission was not accepted. Check `/siwc status`; sign in again only after the session is confirmed revoked |
@@ -147,6 +149,12 @@ Refresh runs inside DSH's cross-process exclusive write, so several DSH processe
 | Empty model list | Not signed in, or the fetch failed; `/siwc status` shows the last error |
 
 Every error message includes the available HTTP status, provider error code/type, OpenAI request id, and redacted provider detail, and never a token.
+
+### Request diagnostics
+
+Open **Settings → OpenAI SIWC → Request diagnostics** and select **Refresh**, or run `/siwc status`. The page shows the last error since plugin load or a credential update, not a live balance. A connected-app cap of 100% only sets the highest share of weekly usage the app may consume. It does not reserve usage, increase shared limits or enable paid credits. [OpenAI explains the limits](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites).
+
+`errorLogging` defaults to `true`. The first failed models or Responses request creates `$DSH_HOME/state/openai-siwc/errors.jsonl` (default `~/.dsh/state/openai-siwc/errors.jsonl`). One JSON line per failure includes UTC time, route, model when known, request ID, HTTP transport status, separate stream event/status, the provider code/type, original redacted error fields and selected limit / retry headers when provided. A stream opened with HTTP 200 may fail later. Never infer a particular quota window from a generic header. Error messages are limited to 16,384 characters on disk in `original` and 500 in the summary. No request bodies, normal model output, raw header dumps or OAuth exchanges are collected. Provider messages may echo sensitive fragments: review before sharing. The file rotates at 2 MiB with one `.1` backup. Disable `errorLogging` to stop future writes; existing files are retained. A write failure does not replace the original error.
 
 ## Development
 

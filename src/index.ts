@@ -35,6 +35,7 @@ export interface ConfigInput {
   defaultContextWindow?: number | null
   models?: Record<string, { contextWindow?: number }> | null
   hiddenModels?: string[] | null
+  errorLogging?: boolean | null
   streamIdleTimeoutMs?: number | null
   maxRequestImageBytes?: number | null
 }
@@ -57,6 +58,8 @@ export const Config: ConfigSchema = z.object({
   hiddenModels: z.array(z.string()).default([])
     .description('Exact model slugs hidden from the DSH model picker. Changes apply without restarting the plugin.')
     .volatile(),
+  errorLogging: z.boolean().default(true)
+    .description('Write redacted OpenAI request failures to state/openai-siwc/errors.jsonl in the DSH home.'),
   streamIdleTimeoutMs: z.number().min(1).max(2_147_483_647).default(300_000)
     .description('Longest silence tolerated on an open response stream.'),
   maxRequestImageBytes: z.number().step(1).min(1).default(20 * 1024 * 1024)
@@ -95,7 +98,10 @@ export function applyWith(
   const loaderEvents = ctx as unknown as { on(event: 'loader/volatile-update', listener: () => void): void }
   loaderEvents.on('loader/volatile-update', notifyModelsUpdated)
   ctx.on('credentials/record-updated', (key) => {
-    if (key === SESSION_KEY) adapter.invalidateCatalog()
+    if (key === SESSION_KEY) {
+      adapter.invalidateCatalog()
+      adapter.requestLog.clearSummary()
+    }
   })
   ctx.inject(['commands'], (ctx) => {
     ctx.commands.register(createSiwcCommand(session, adapter, {

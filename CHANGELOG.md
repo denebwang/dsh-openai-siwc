@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2026-12-27
+
+- Target the DSH 0.4.0-rc.1 SDK (Cordis 4.3, Schemastery 3.21), retaining support for DSH 0.3 from 0.3.0-rc.5. The settings Client resolves `remote:openaiSiwc` first and falls back to the legacy service key. Package, provider and credential identifiers are unchanged.
+- Test both service keys, clean build output portably and run the POSIX credential mode assertion only on platforms that expose it.
+
+## [0.4.1] - 2026-12-26
+
+- Distinguish `SIWC_INVALID_PROMPT` and `SIWC_SHARING_LIMIT` across HTTP and terminal stream errors. The latter replaces generic `QUOTA` so DSH preserves the upstream explanation rather than implying account exhaustion. Neither is retried automatically.
+- Preserve optional DSH tool arguments with explicit `strict: false` for both immediate and deferred function tools. The Host still validates tool inputs.
+- Added redacted, rotating local request diagnostics, `errorLogging`, an English/Chinese settings summary and `/siwc status` hints. Transport status and stream failure status are reported separately; the plugin never estimates a balance or switches billing paths.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

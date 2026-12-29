@@ -4,6 +4,8 @@
  * streaming inference, tool calls, refresh, failures, and sign-out.
  */
 import { stat, readFile } from 'node:fs/promises'
+import { dshPath } from '@deepseek-ai/dsh-home-paths'
+import { SiwcUiRemote, UI_NAMESPACE } from '../../src/remote.ts'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { BlockAssembler, createToolResultMessage, createUserMessage, type StreamChunk, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import { REGISTRY_KEY, SESSION_KEY, parseRegistry, parseSession, toRecord } from '../../src/store.ts'
@@ -64,7 +66,8 @@ describe('sign-in', () => {
     expect(registry.registrations).toEqual([{ clientId: ISSUED_CLIENT_ID, subject: SUBJECT, email: EMAIL }])
   })
 
-  it('writes the credential file owner-only', async () => {
+  // Windows stat.mode does not report owner/group ACLs.
+  it.skipIf(process.platform === 'win32')('writes the credential file owner-only', async () => {
     await signIn(h, mock)
     const mode = (await stat(h.credentialsPath)).mode & 0o777
     expect(mode).toBe(0o600)
@@ -219,7 +222,7 @@ describe('models and inference', () => {
       type: 'namespace',
       name: 'dsh',
       description: expect.any(String),
-      tools: [{ type: 'function', name: 'read_file', description: 'Read a file', parameters: tools[0]!.parameters }],
+      tools: [{ type: 'function', strict: false, name: 'read_file', description: 'Read a file', parameters: tools[0]!.parameters }],
     }])
 
     mock.nextResponse = { events: textEvents('It says hi.') }
@@ -233,7 +236,7 @@ describe('models and inference', () => {
     ])
   })
 
-  it('maps a mid-stream usage-limit failure to QUOTA', async () => {
+  it('preserves a mid-stream sharing limit without the host’s generic quota text', async () => {
     mock.nextResponse = {
       events: [
         { type: 'response.output_text.delta', item_id: 'm', content_index: 0, delta: 'Hel' },
@@ -241,8 +244,48 @@ describe('models and inference', () => {
       ],
     }
     const finish = (await collect(h.ctx.llm.stream(ask('x')))).at(-1)!
-    expect(finish).toMatchObject({ reason: { kind: 'error', failure: { code: 'QUOTA', requestId: 'req_mock_1' } } })
+    expect(finish).toMatchObject({ reason: { kind: 'error', failure: { code: 'SIWC_SHARING_LIMIT', requestId: 'req_mock_1' } } })
     expect(JSON.stringify(finish)).toContain('chatgpt.com/settings/usage')
+  })
+
+  it('records the original nested stream failure, not the request or response content, and updates settings', async () => {
+    const message = 'Sharing limit ' + 'x'.repeat(750) + ' end of provider detail'
+    const error = { type: 'invalid_request_error', code: 'subscription_sharing_usage_limit_exceeded', message, param: null }
+    mock.nextResponse = { events: [{ type: 'response.failed', response: {
+      output: ['private answer'], instructions: 'private system', error: { ...error, input: 'echoed request', token: 'hidden token' },
+    } }] }
+    const finish = (await collect(h.ctx.llm.stream(ask('private question')))).at(-1)!
+    expect(finish).toMatchObject({ reason: { kind: 'error', failure: { code: 'SIWC_SHARING_LIMIT' } } })
+    expect(JSON.stringify(finish)).not.toContain('end of provider detail')
+    expect(mock.responsesBodies).toHaveLength(1)
+    const lastLine = (await readFile(dshPath('state', 'openai-siwc', 'errors.jsonl'), 'utf8')).trim().split('\n').at(-1)!
+    expect(JSON.parse(lastLine)).toMatchObject({
+      route: 'responses', model: 'model-a', event: 'response.failed', httpStatus: 200,
+      code: 'SIWC_SHARING_LIMIT', requestId: 'req_mock_1', original: error,
+    })
+    expect(lastLine).not.toMatch(/private |echoed request|hidden token/)
+    const service = h.ctx.get(UI_NAMESPACE) as SiwcUiRemote
+    const snapshot = (await service.getStatus()).requestLog
+    expect(snapshot).toMatchObject({ enabled: true, last: { saved: true, model: 'model-a', providerCode: error.code } })
+    expect(JSON.stringify(snapshot)).not.toContain('end of provider detail')
+    await service.logout()
+    expect((await service.getStatus()).requestLog.last).toBeUndefined()
+  })
+
+  it('distinguishes structured HTTP failures from ordinary rate limiting and preserves safe response headers', async () => {
+    const headers = { 'retry-after': '15', 'x-ratelimit-remaining-requests': '0', 'set-cookie': 'session=private' }
+    const error = { code: 'invalid_prompt', type: 'invalid_request_error', message: 'Invalid prompt: Bearer dontstorethis' }
+    mock.nextResponse = { status: 400, json: { error }, headers }
+    const finish = (await collect(h.ctx.llm.stream(ask('private question')))).at(-1)!
+    expect(finish).toMatchObject({ reason: { kind: 'error', failure: {
+      code: 'SIWC_INVALID_PROMPT', status: 400, message: expect.stringContaining('type=invalid_request_error'),
+    } } })
+    const lastLine = (await readFile(dshPath('state', 'openai-siwc', 'errors.jsonl'), 'utf8')).trim().split('\n').at(-1)!
+    const entry = JSON.parse(lastLine)
+    expect(entry.headers).toEqual({ 'retry-after': '15', 'x-ratelimit-remaining-requests': '0' })
+    expect(entry).toMatchObject({ httpStatus: 400, retryAfterMs: 15000, original: { type: 'invalid_request_error', code: 'invalid_prompt' } })
+    expect(lastLine).not.toMatch(/private|dontstorethis/)
+    expect(mock.responsesBodies).toHaveLength(1)
   })
 
   it('maps a nested null-code server_error event to retryable SERVER with its provider type and message', async () => {
