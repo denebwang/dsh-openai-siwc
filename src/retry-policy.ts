@@ -13,10 +13,12 @@ import {
   QUOTA_EXCEEDED_CODE,
   resolveRetryPolicy,
   type BackoffConfig,
+  type ResolvedNormalRetryPolicy,
   type ResolvedRetryPolicy,
   type RetryPolicyConfig,
 } from '@deepseek-ai/dsh-llm'
 import { SIWC_SHARING_LIMIT_CODE } from './errors.ts'
+import type { ConfigEditorLike } from './model-filter.ts'
 
 const MAX_TIMER_DELAY_MS = 2_147_483_647
 
@@ -150,4 +152,74 @@ export function retryPolicyEquals(left: ResolvedRetryPolicy, right: ResolvedRetr
     return false
   }
   return left.retryableCodes.every((code, index) => code === right.retryableCodes[index])
+}
+
+/** Canonical SIWC default retry policy. */
+export function defaultSiwcRetryPolicy(): ResolvedNormalRetryPolicy {
+  return resolveSiwcRetryPolicy(undefined) as ResolvedNormalRetryPolicy
+}
+
+/** Convert a resolved retry policy into plain JSON suitable for `ConfigEditor`. */
+export function serializeRetryPolicy(policy: ResolvedRetryPolicy): RetryPolicyConfig {
+  const backoff: BackoffConfig = {
+    initialDelayMs: policy.initialDelayMs,
+    maxDelayMs: policy.maxDelayMs,
+    jitterRatio: policy.jitterRatio,
+  }
+  if (policy.mode === 'always') {
+    return { mode: 'always', backoff }
+  }
+  return {
+    mode: 'normal',
+    maxRetries: policy.maxRetries,
+    retryableCodes: [...policy.retryableCodes],
+    backoff,
+  }
+}
+
+/** Read and update the saved retry policy for the settings surface. */
+export interface RetryPolicyController {
+  /** Whether this composition can persist edits through the ConfigEditor. */
+  editable(): boolean
+  /** Current active resolved retry policy. */
+  current(): ResolvedRetryPolicy
+  /** Persist a new retry policy (or undefined for defaults) and return the resolved policy. */
+  update(policy: SiwcRetryPolicyInput | undefined): Promise<ResolvedRetryPolicy>
+}
+
+export interface ConfigRetryPolicyOptions {
+  /** The Loader entry of this plugin, when this composition has one. */
+  entry: () => unknown | undefined
+  /** Current active resolved retry policy. */
+  current: () => ResolvedRetryPolicy
+  /** Optional Host service; absent in minimal programmatic compositions. */
+  configEditor: () => ConfigEditorLike | undefined
+  /** Apply the validated policy immediately to the live adapter registration. */
+  apply: (policy: ResolvedRetryPolicy) => void
+}
+
+/** Back the settings page retry controls with the plugin's volatile `retryPolicy` field. */
+export function createConfigRetryPolicy(options: ConfigRetryPolicyOptions): RetryPolicyController {
+  return {
+    editable: () => options.entry() !== undefined && options.configEditor() !== undefined,
+    current: () => options.current(),
+    async update(policy) {
+      const resolved = resolveSiwcRetryPolicy(policy)
+      const entry = options.entry()
+      const editor = options.configEditor()
+      if (entry === undefined || editor === undefined) {
+        throw new Error('Retry policy cannot be saved in this profile because plugin configuration editing is unavailable.')
+      }
+      const persisted = policy === undefined ? undefined : serializeRetryPolicy(resolved)
+      await editor.edit(entry, (current) => {
+        if (persisted === undefined) {
+          const { retryPolicy: _removed, ...rest } = current
+          return rest
+        }
+        return { ...current, retryPolicy: persisted }
+      })
+      options.apply(resolved)
+      return resolved
+    },
+  }
 }

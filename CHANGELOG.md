@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.4] - 2026-12-30
+
+- Added a **Request retry** card to **Settings → OpenAI SIWC** (`client.js`) backed by `getRetryPolicy` and `setRetryPolicy` on `SiwcUiRemote` and `ConfigEditor`. Users can view and live-edit retry mode (`normal`/`always`), max retries, `SIWC_SHARING_LIMIT` / `QUOTA` / transient retryable error codes, and backoff timing (`initialDelayMs`, `maxDelayMs`, `jitterRatio`), or restore defaults without restarting DSH.
+
 ## [0.4.3] - 2026-12-30
 
 - Added a live-configurable `retryPolicy` for `openai-siwc` (`providerRetryPolicy` + volatile `Config.retryPolicy` with live `registration.replace`), defaulting to bounded `normal` retries (`maxRetries: 5`, `1s`–`30s` exponential backoff, `0.1` jitter) that include `SIWC_SHARING_LIMIT` and `QUOTA` alongside DSH's default transient codes.

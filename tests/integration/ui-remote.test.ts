@@ -8,6 +8,7 @@ import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import { SESSION_KEY, parseSession } from '../../src/store.ts'
+import { resolveSiwcRetryPolicy, type RetryPolicyController } from '../../src/retry-policy.ts'
 import { EMAIL, MockOpenAI } from '../helpers/mock-openai.ts'
 import { mountHarness, type Harness } from '../helpers/harness.ts'
 import { SiwcUiRemote, UI_NAMESPACE } from '../../src/remote.ts'
@@ -160,5 +161,69 @@ describe('settings page Remote service', () => {
     })
     expect(outcome).toEqual({ status: 'cancelled' })
     expect(h.ctx.authorization.describe(SESSION_KEY)?.inFlight).toBe(false)
+  })
+
+  it('reads and updates retryPolicy through the settings Remote and real Host Gateway', async () => {
+    const readOnly = await ui().getRetryPolicy()
+    expect(readOnly.editable).toBe(false)
+    expect(readOnly.policy).toMatchObject({
+      mode: 'normal',
+      maxRetries: 5,
+      retryableCodes: expect.arrayContaining(['SIWC_SHARING_LIMIT', 'QUOTA']),
+    })
+    expect(await ui().setRetryPolicy({ mode: 'normal', maxRetries: 3 })).toMatchObject({ status: 'error' })
+
+    let active = resolveSiwcRetryPolicy(undefined)
+    const updates: unknown[] = []
+    const controller: RetryPolicyController = {
+      editable: () => true,
+      current: () => active,
+      async update(next) {
+        active = resolveSiwcRetryPolicy(next)
+        updates.push(active)
+        return active
+      },
+    }
+    await h.dispose()
+    h = await mountHarness(mock, {}, undefined, (url) => opener.current(url), undefined, controller)
+    const peer = await mountGateway()
+
+    const initial = await h.ctx.typertGateway.invoke({
+      namespace: UI_NAMESPACE,
+      method: 'getRetryPolicy',
+      args: {},
+      peer,
+    })
+    expect(initial).toMatchObject({ editable: true, policy: { mode: 'normal', maxRetries: 5 } })
+
+    const saved = await h.ctx.typertGateway.invoke({
+      namespace: UI_NAMESPACE,
+      method: 'setRetryPolicy',
+      args: {
+        policy: {
+          mode: 'normal',
+          maxRetries: 3,
+          retryableCodes: ['SIWC_SHARING_LIMIT', 'QUOTA', 'SERVER'],
+          backoff: { initialDelayMs: 2000, maxDelayMs: 20000, jitterRatio: 0.2 },
+        },
+      },
+      peer,
+    })
+    expect(saved).toMatchObject({
+      status: 'saved',
+      policy: {
+        mode: 'normal',
+        maxRetries: 3,
+        retryableCodes: ['SIWC_SHARING_LIMIT', 'QUOTA', 'SERVER'],
+        initialDelayMs: 2000,
+        maxDelayMs: 20000,
+        jitterRatio: 0.2,
+      },
+    })
+    expect(updates).toHaveLength(1)
+
+    const invalid = await ui().setRetryPolicy({ mode: 'normal', maxRetries: -1 } as never)
+    expect(invalid.status).toBe('error')
+    expect(updates).toHaveLength(1)
   })
 })

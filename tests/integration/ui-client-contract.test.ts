@@ -58,6 +58,8 @@ describe('settings Client module contract', () => {
         getStatus: async () => ({ ok: true, value: {} }),
         getModelFilter: async () => ({ ok: true, value: {} }),
         setHiddenModels: async () => ({ ok: true, value: {} }),
+        getRetryPolicy: async () => ({ ok: true, value: {} }),
+        setRetryPolicy: async () => ({ ok: true, value: {} }),
         login: async () => ({ ok: true, value: {} }),
         logout: async () => ({ ok: true, value: {} }),
       }
@@ -108,10 +110,12 @@ describe('settings Client module contract', () => {
         const descriptors: readonly InvocationDescriptor[] = registryCtx.typert.remotes.list()
         expect(descriptors.map(descriptor => `${descriptor.namespace}/${descriptor.method}`).sort()).toEqual([
           'openaiSiwc/getModelFilter',
+          'openaiSiwc/getRetryPolicy',
           'openaiSiwc/getStatus',
           'openaiSiwc/login',
           'openaiSiwc/logout',
           'openaiSiwc/setHiddenModels',
+          'openaiSiwc/setRetryPolicy',
         ])
         const login = descriptors.find(descriptor => descriptor.method === 'login')!
         expect(login.cancellation).toEqual({ parameter: 'signal' })
@@ -132,6 +136,22 @@ describe('settings Client module contract', () => {
         })
         expect(hiddenSchema.safeParse('model-a').success).toBe(false)
         expect(hiddenSchema.safeParse(['model-a', 7]).success).toBe(false)
+        const retrySetter = descriptors.find(descriptor => descriptor.method === 'setRetryPolicy')!
+        const retryCodec = retrySetter.parameters[0]!.codec
+        if (retryCodec.mode !== 'strict') throw new Error('expected a strict retry policy codec')
+        const retrySchema = retryCodec.create() as unknown as {
+          safeParse(value: unknown): { success: boolean; data?: unknown }
+        }
+        expect(retrySchema.safeParse({
+          mode: 'normal',
+          maxRetries: 3,
+          retryableCodes: ['SIWC_SHARING_LIMIT', 'QUOTA'],
+          backoff: { initialDelayMs: 1000, maxDelayMs: 30000, jitterRatio: 0.1 },
+        }).success).toBe(true)
+        expect(retrySchema.safeParse({ mode: 'always' }).success).toBe(true)
+        expect(retrySchema.safeParse({ mode: 'invalid' }).success).toBe(false)
+        expect(retrySchema.safeParse({ mode: 'normal', maxRetries: -1 }).success).toBe(false)
+        expect(retrySchema.safeParse('normal').success).toBe(false)
         unmount()
       } finally {
         await registryCtx.fiber.dispose()

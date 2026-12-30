@@ -20,7 +20,13 @@ import { createConfigModelFilter, type ConfigEditorLike, type ModelFilterControl
 import { OFFICIAL_ENDPOINTS, type SiwcEndpoints } from './protocol.ts'
 import { redact } from './redact.ts'
 import { SiwcUiRemote } from './remote.ts'
-import { SiwcRetryPolicySchema, resolveSiwcRetryPolicy, retryPolicyEquals } from './retry-policy.ts'
+import {
+  SiwcRetryPolicySchema,
+  createConfigRetryPolicy,
+  resolveSiwcRetryPolicy,
+  retryPolicyEquals,
+  type RetryPolicyController,
+} from './retry-policy.ts'
 import { SiwcSession } from './session.ts'
 import { PLUGIN_NAME, SESSION_KEY } from './store.ts'
 
@@ -85,15 +91,18 @@ export function applyWith(
   callbackTimeoutMs?: number,
   openBrowser: OpenBrowser = openSystemBrowser,
   modelFilterController?: ModelFilterController,
+  retryPolicyController?: RetryPolicyController,
 ) {
   const logger = ctx.logger(PLUGIN_NAME)
   const credentials = () => ctx.credentials
   const session = new SiwcSession(credentials, endpoints, logger)
   const { hiddenModels: liveHiddenModels, retryPolicy: liveRetryPolicy, ...adapterOptions } = config
+  const entry = () => (ctx.fiber as unknown as { entry?: unknown }).entry
+  const configEditor = () => ctx.get('configEditor') as ConfigEditorLike | undefined
   const filterController = modelFilterController ?? createConfigModelFilter({
-    entry: () => (ctx.fiber as unknown as { entry?: unknown }).entry,
+    entry,
     hiddenModels: liveHiddenModels,
-    configEditor: () => ctx.get('configEditor') as ConfigEditorLike | undefined,
+    configEditor,
   })
   let activeRetryPolicy = resolveSiwcRetryPolicy(liveRetryPolicy.get())
   const adapter = new SiwcAdapter(session, endpoints, {
@@ -104,6 +113,23 @@ export function applyWith(
   const notifyModelsUpdated = () => ctx.emit('llm/models-updated', PROVIDER)
 
   const registration = ctx.llm.registerAdapter([PROVIDER], adapter)
+  const applyRetryPolicy = (nextPolicy: typeof activeRetryPolicy) => {
+    if (retryPolicyEquals(nextPolicy, activeRetryPolicy)) return
+    const previous = activeRetryPolicy
+    activeRetryPolicy = nextPolicy
+    try {
+      if (typeof registration?.replace === 'function') registration.replace([PROVIDER])
+    } catch (error) {
+      activeRetryPolicy = previous
+      throw error
+    }
+  }
+  const retryController = retryPolicyController ?? createConfigRetryPolicy({
+    entry,
+    current: () => activeRetryPolicy,
+    configEditor,
+    apply: applyRetryPolicy,
+  })
   ctx.authorization.registerFlow(createSignInFlow({ credentials, endpoints, logger, callbackTimeoutMs }))
   const loaderEvents = ctx as unknown as { on(event: 'loader/volatile-update', listener: () => void): void }
   loaderEvents.on('loader/volatile-update', () => {
@@ -115,13 +141,9 @@ export function applyWith(
       logger.warn('invalid retryPolicy update ignored: %s', redact(error instanceof Error ? error.message : String(error)))
       return
     }
-    if (retryPolicyEquals(nextPolicy, activeRetryPolicy)) return
-    const previous = activeRetryPolicy
-    activeRetryPolicy = nextPolicy
     try {
-      if (typeof registration?.replace === 'function') registration.replace([PROVIDER])
+      applyRetryPolicy(nextPolicy)
     } catch (error) {
-      activeRetryPolicy = previous
       logger.warn('failed to apply retryPolicy update: %s', redact(error instanceof Error ? error.message : String(error)))
     }
   })
@@ -145,6 +167,7 @@ export function applyWith(
     openBrowser,
     authorizeUrl: endpoints.authorize,
     modelFilter: filterController,
+    retryPolicy: retryController,
     onModelsUpdated: notifyModelsUpdated,
   })
   return { session, adapter }

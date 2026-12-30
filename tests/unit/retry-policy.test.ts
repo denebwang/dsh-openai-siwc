@@ -6,6 +6,7 @@ import {
   DEFAULT_SIWC_MAX_DELAY_MS,
   DEFAULT_SIWC_MAX_RETRIES,
   DEFAULT_SIWC_RETRYABLE_CODES,
+  createConfigRetryPolicy,
   resolveSiwcRetryPolicy,
   retryPolicyEquals,
 } from '../../src/retry-policy.ts'
@@ -107,5 +108,41 @@ describe('SIWC retry policy', () => {
     expect(retryPolicyEquals(base, resolveSiwcRetryPolicy({ mode: 'normal', retryableCodes: ['SERVER'] }))).toBe(false)
     expect(retryPolicyEquals(base, resolveSiwcRetryPolicy({ mode: 'always' }))).toBe(false)
     expect(retryPolicyEquals(resolveSiwcRetryPolicy({ mode: 'always' }), resolveSiwcRetryPolicy({ mode: 'always' }))).toBe(true)
+  })
+
+  it('persists and applies retry policy updates through ConfigEditor', async () => {
+    let stored: Record<string, unknown> = { errorLogging: true }
+    let active = resolveSiwcRetryPolicy(undefined)
+    const entry = { id: 'openai-siwc' }
+    const controller = createConfigRetryPolicy({
+      entry: () => entry,
+      current: () => active,
+      configEditor: () => ({
+        async edit(_entry, change) {
+          stored = change(stored, {})
+        },
+      }),
+      apply: (next) => {
+        active = next
+      },
+    })
+
+    expect(controller.editable()).toBe(true)
+    const saved = await controller.update({ mode: 'normal', maxRetries: 3 })
+    expect(saved).toMatchObject({ mode: 'normal', maxRetries: 3 })
+    expect(active).toEqual(saved)
+    expect(stored).toMatchObject({
+      errorLogging: true,
+      retryPolicy: {
+        mode: 'normal',
+        maxRetries: 3,
+        retryableCodes: expect.arrayContaining(['SIWC_SHARING_LIMIT', 'QUOTA']),
+        backoff: { initialDelayMs: 1_000, maxDelayMs: 30_000, jitterRatio: 0.1 },
+      },
+    })
+
+    const reset = await controller.update(undefined)
+    expect(reset).toMatchObject({ mode: 'normal', maxRetries: DEFAULT_SIWC_MAX_RETRIES })
+    expect(stored).not.toHaveProperty('retryPolicy')
   })
 })

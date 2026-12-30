@@ -104,6 +104,34 @@ window.__ModuleLoader__.load({
       modelFilterSaved: 'Model filter saved. The DSH model picker now uses the updated list.',
       modelFilterSaveFailed: 'Could not save the model filter.',
       modelFilterUnsaved: 'Unsaved changes.',
+      retryGroup: 'Request retry',
+      retryDescription: 'Automatically retry failed model requests at DSH agent-step boundaries (including sharing limits and quota errors). Saving applies immediately without restarting DSH.',
+      retryLoading: 'Reading retry policy…',
+      retryLoadError: 'Could not read the retry policy.',
+      retryNotEditable: 'Retry settings are read-only in this profile because plugin configuration editing is unavailable. Set retryPolicy in this plugin’s profile configuration to change it.',
+      retryMode: 'Retry mode',
+      retryModeNormal: 'Bounded retries (default)',
+      retryModeAlways: 'Always retry until success or cancel',
+      retryMaxRetries: 'Max retries',
+      retryMaxRetriesHint: 'Set to 0 to disable automatic retries.',
+      retrySharingLimit: 'Retry subscription sharing limit (SIWC_SHARING_LIMIT)',
+      retrySharingLimitHint: 'Retry when OpenAI returns subscription_sharing_usage_limit_exceeded.',
+      retryQuota: 'Retry quota exhaustion (QUOTA)',
+      retryQuotaHint: 'Retry when OpenAI returns insufficient_quota or similar usage-limit errors.',
+      retryOtherCodes: 'Other retryable error codes',
+      retryBackoff: 'Backoff delay',
+      retryInitialDelay: 'Initial delay (ms)',
+      retryMaxDelay: 'Max delay (ms)',
+      retryMaxDelayHint: 'Also caps Retry-After in bounded mode.',
+      retryJitterRatio: 'Jitter ratio (0–1)',
+      retrySave: 'Save retry settings',
+      retrySaving: 'Saving retry settings…',
+      retrySaved: 'Retry settings saved and applied immediately.',
+      retrySaveFailed: 'Could not save the retry settings.',
+      retryReset: 'Reset',
+      retryRestoreDefaults: 'Restore defaults',
+      retryUnsaved: 'Unsaved changes.',
+      retryInvalidInput: 'Enter valid numbers (max retries ≥ 0, 0 < initial delay ≤ max delay, jitter 0–1) and keep at least one retryable code.',
     };
 
     const ZH = {
@@ -185,6 +213,34 @@ window.__ModuleLoader__.load({
       modelFilterSaved: '模型过滤设置已保存。DSH 模型选择器已使用更新后的列表。',
       modelFilterSaveFailed: '无法保存模型过滤设置。',
       modelFilterUnsaved: '有未保存的更改。',
+      retryGroup: '请求重试',
+      retryDescription: '在 DSH 对话步骤失败时自动重试模型请求（包含订阅共享用量限制与额度耗尽错误）。保存后无需重启 DSH 即可生效。',
+      retryLoading: '正在读取重试策略…',
+      retryLoadError: '无法读取重试策略。',
+      retryNotEditable: '当前配置不支持在此页保存重试设置，因为无法编辑插件配置。请在此插件的 profile 配置中设置 retryPolicy。',
+      retryMode: '重试模式',
+      retryModeNormal: '按次数重试（默认）',
+      retryModeAlways: '持续重试直到成功或取消',
+      retryMaxRetries: '最大重试次数',
+      retryMaxRetriesHint: '设为 0 可关闭自动重试。',
+      retrySharingLimit: '重试订阅共享用量限制（SIWC_SHARING_LIMIT）',
+      retrySharingLimitHint: '遇到 subscription_sharing_usage_limit_exceeded 时自动重试。',
+      retryQuota: '重试额度耗尽错误（QUOTA）',
+      retryQuotaHint: '遇到 insufficient_quota 等额度耗尽错误时自动重试。',
+      retryOtherCodes: '其他可重试错误码',
+      retryBackoff: '退避等待时间',
+      retryInitialDelay: '初始等待（毫秒）',
+      retryMaxDelay: '最大等待（毫秒）',
+      retryMaxDelayHint: '按次数重试模式下，超过此值的 Retry-After 将不再继续等待。',
+      retryJitterRatio: '抖动比例（0–1）',
+      retrySave: '保存重试设置',
+      retrySaving: '正在保存重试设置…',
+      retrySaved: '重试设置已保存并立即生效。',
+      retrySaveFailed: '无法保存重试设置。',
+      retryReset: '重置',
+      retryRestoreDefaults: '恢复默认',
+      retryUnsaved: '有未保存的更改。',
+      retryInvalidInput: '请输入有效数值（重试次数 ≥ 0，0 < 初始等待 ≤ 最大等待，抖动 0–1），并至少保留一个可重试错误码。',
     };
 
     /**
@@ -226,6 +282,52 @@ window.__ModuleLoader__.load({
             return accepts(value)
               ? { success: true, data: value }
               : { success: false, error: new TypeError('openai-siwc: expected an array of strings') };
+          },
+        };
+      },
+    };
+
+    const RETRY_POLICY_CODEC = {
+      mode: 'strict',
+      typeSymbol: 'RetryPolicyConfig',
+      create() {
+        const acceptsBackoff = (backoff) => {
+          if (backoff === undefined) return true;
+          if (!backoff || typeof backoff !== 'object' || Array.isArray(backoff)) return false;
+          for (const key of ['initialDelayMs', 'maxDelayMs', 'jitterRatio']) {
+            if (backoff[key] !== undefined && (typeof backoff[key] !== 'number' || !Number.isFinite(backoff[key]))) {
+              return false;
+            }
+          }
+          return true;
+        };
+        const accepts = (value) => {
+          if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+          if (value.mode !== 'normal' && value.mode !== 'always') return false;
+          if (!acceptsBackoff(value.backoff)) return false;
+          if (value.mode === 'normal') {
+            if (value.maxRetries !== undefined && (!Number.isInteger(value.maxRetries) || value.maxRetries < 0)) {
+              return false;
+            }
+            if (
+              value.retryableCodes !== undefined &&
+              (!Array.isArray(value.retryableCodes) ||
+                value.retryableCodes.some((code) => typeof code !== 'string' || code.length === 0))
+            ) {
+              return false;
+            }
+          }
+          return true;
+        };
+        return {
+          parse(value) {
+            if (!accepts(value)) throw new TypeError('openai-siwc: expected a valid retryPolicy object');
+            return value;
+          },
+          safeParse(value) {
+            return accepts(value)
+              ? { success: true, data: value }
+              : { success: false, error: new TypeError('openai-siwc: expected a valid retryPolicy object') };
           },
         };
       },
@@ -298,6 +400,32 @@ window.__ModuleLoader__.load({
               source: 'json',
               codec: STRING_ARRAY_CODEC,
               strictCodec: STRING_ARRAY_CODEC,
+            },
+          ],
+          result: { mode: 'src-json' },
+        },
+        {
+          id: `${PACKAGE_ID}#${REMOTE_NAMESPACE}/getRetryPolicy`,
+          service: REMOTE_NAMESPACE,
+          namespace: REMOTE_NAMESPACE,
+          method: 'getRetryPolicy',
+          invocation: { kind: 'direct' },
+          parameters: [],
+          result: { mode: 'src-json' },
+        },
+        {
+          id: `${PACKAGE_ID}#${REMOTE_NAMESPACE}/setRetryPolicy`,
+          service: REMOTE_NAMESPACE,
+          namespace: REMOTE_NAMESPACE,
+          method: 'setRetryPolicy',
+          invocation: { kind: 'direct' },
+          parameters: [
+            {
+              name: 'policy',
+              wire: 'policy',
+              source: 'json',
+              codec: RETRY_POLICY_CODEC,
+              strictCodec: RETRY_POLICY_CODEC,
             },
           ],
           result: { mode: 'src-json' },
@@ -778,6 +906,67 @@ window.__ModuleLoader__.load({
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
 }
+.siwc-retry-control {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.siwc-retry-input,
+.siwc-retry-select {
+  min-height: 32px;
+  padding: 5px 10px;
+  box-sizing: border-box;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+}
+.siwc-retry-input {
+  width: 112px;
+}
+.siwc-retry-select {
+  min-width: 196px;
+}
+.siwc-retry-input:focus-visible,
+.siwc-retry-select:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+.siwc-retry-input:disabled,
+.siwc-retry-select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.siwc-retry-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  width: 100%;
+  margin-top: 8px;
+}
+.siwc-retry-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.siwc-retry-field label {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+.siwc-retry-field .siwc-retry-input {
+  width: 100%;
+}
+.siwc-retry-codes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 8px;
+}
 `;
 
     function errorMessage(error) {
@@ -798,6 +987,104 @@ window.__ModuleLoader__.load({
     function sameMembers(left, right) {
       const values = new Set(left);
       return left.length === right.length && right.every((value) => values.has(value));
+    }
+
+    const OTHER_RETRY_CODES = [
+      'RATE_LIMIT',
+      'SERVER',
+      'TIMEOUT',
+      'TRANSPORT',
+      'EMPTY_RESPONSE',
+      'INVALID_TOOL_ARGUMENTS',
+      'MALFORMED_RESPONSE',
+      'STREAM_CLOSED',
+    ];
+
+    function draftFromRetryPolicy(policy, fallbackDefaults) {
+      const defaults = fallbackDefaults || {
+        mode: 'normal',
+        maxRetries: 5,
+        retryableCodes: [
+          'EMPTY_RESPONSE',
+          'INVALID_TOOL_ARGUMENTS',
+          'RATE_LIMIT',
+          'SERVER',
+          'TIMEOUT',
+          'TRANSPORT',
+          'SIWC_SHARING_LIMIT',
+          'QUOTA',
+        ],
+        initialDelayMs: 1000,
+        maxDelayMs: 30000,
+        jitterRatio: 0.1,
+      };
+      const isAlways = policy && policy.mode === 'always';
+      return {
+        mode: isAlways ? 'always' : 'normal',
+        maxRetries: String(
+          !isAlways && typeof policy?.maxRetries === 'number' ? policy.maxRetries : defaults.maxRetries,
+        ),
+        retryableCodes: Array.isArray(policy?.retryableCodes)
+          ? policy.retryableCodes.filter((code) => typeof code === 'string' && code.length > 0)
+          : defaults.retryableCodes.slice(),
+        initialDelayMs: String(
+          typeof policy?.initialDelayMs === 'number' ? policy.initialDelayMs : defaults.initialDelayMs,
+        ),
+        maxDelayMs: String(typeof policy?.maxDelayMs === 'number' ? policy.maxDelayMs : defaults.maxDelayMs),
+        jitterRatio: String(typeof policy?.jitterRatio === 'number' ? policy.jitterRatio : defaults.jitterRatio),
+      };
+    }
+
+    function parseRetryDraft(draft) {
+      if (!draft) return null;
+      const initialDelayMs = Number(draft.initialDelayMs);
+      const maxDelayMs = Number(draft.maxDelayMs);
+      const jitterRatio = Number(draft.jitterRatio);
+      if (
+        !Number.isFinite(initialDelayMs) ||
+        initialDelayMs <= 0 ||
+        initialDelayMs > 2147483647 ||
+        !Number.isFinite(maxDelayMs) ||
+        maxDelayMs <= 0 ||
+        maxDelayMs > 2147483647 ||
+        initialDelayMs > maxDelayMs ||
+        !Number.isFinite(jitterRatio) ||
+        jitterRatio < 0 ||
+        jitterRatio > 1
+      ) {
+        return null;
+      }
+      const backoff = { initialDelayMs, maxDelayMs, jitterRatio };
+      if (draft.mode === 'always') {
+        return { mode: 'always', backoff };
+      }
+      const maxRetries = Number(draft.maxRetries);
+      if (!Number.isSafeInteger(maxRetries) || maxRetries < 0) return null;
+      const seen = new Set();
+      const retryableCodes = [];
+      for (const code of Array.isArray(draft.retryableCodes) ? draft.retryableCodes : []) {
+        if (typeof code === 'string' && code.length > 0 && !seen.has(code)) {
+          seen.add(code);
+          retryableCodes.push(code);
+        }
+      }
+      if (retryableCodes.length === 0) return null;
+      return { mode: 'normal', maxRetries, retryableCodes, backoff };
+    }
+
+    function retryDraftDiffers(draft, saved) {
+      if (!draft || !saved) return false;
+      if (draft.mode !== saved.mode) return true;
+      if (
+        Number(draft.initialDelayMs) !== saved.initialDelayMs ||
+        Number(draft.maxDelayMs) !== saved.maxDelayMs ||
+        Number(draft.jitterRatio) !== saved.jitterRatio
+      ) {
+        return true;
+      }
+      if (saved.mode === 'always') return false;
+      if (Number(draft.maxRetries) !== saved.maxRetries) return true;
+      return !sameMembers(draft.retryableCodes, saved.retryableCodes || []);
     }
 
     function Alert({ tone = 'neutral', title, children, action }) {
@@ -891,6 +1178,7 @@ window.__ModuleLoader__.load({
           const headingId = useId();
           const accountHeadingId = `${headingId}-account`;
           const modelFilterHeadingId = `${headingId}-model-filter`;
+          const retryHeadingId = `${headingId}-retry`;
           const quotaHeadingId = `${headingId}-quota`;
           const confirmTextId = `${headingId}-confirm-signout`;
           const alive = useRef(true);
@@ -907,6 +1195,7 @@ window.__ModuleLoader__.load({
           const previousFilterSaving = useRef(false);
           const focusAfterFilterReset = useRef(false);
           const filterLoadId = useRef(0);
+          const retryLoadId = useRef(0);
           const statusLoadId = useRef(0);
 
           const [status, setStatus] = useState({
@@ -928,6 +1217,15 @@ window.__ModuleLoader__.load({
             saved: false,
           });
           const [filterDraft, setFilterDraft] = useState([]);
+          const [retryState, setRetryState] = useState({
+            loading: true,
+            data: null,
+            error: null,
+            saving: false,
+            saveError: null,
+            saved: false,
+          });
+          const [retryDraft, setRetryDraft] = useState(null);
 
           useEffect(() => {
             alive.current = true;
@@ -1069,15 +1367,80 @@ window.__ModuleLoader__.load({
             if (result.value.catalogError) await loadStatus();
           }, [calls, loadStatus]);
 
+          const loadRetryPolicy = useCallback(async () => {
+            if (!calls || typeof calls.getRetryPolicy !== 'function') {
+              retryLoadId.current += 1;
+              if (alive.current) {
+                setRetryState({
+                  loading: false,
+                  data: null,
+                  error: mountError,
+                  saving: false,
+                  saveError: null,
+                  saved: false,
+                });
+                setRetryDraft(null);
+              }
+              return;
+            }
+            const loadId = retryLoadId.current + 1;
+            retryLoadId.current = loadId;
+            const isCurrentLoad = () => alive.current && retryLoadId.current === loadId;
+            setRetryState((previous) => ({
+              ...previous,
+              loading: true,
+              error: null,
+              saveError: null,
+              saved: false,
+            }));
+
+            let result;
+            try {
+              result = await calls.getRetryPolicy();
+            } catch (error) {
+              if (!isCurrentLoad()) return;
+              setRetryState((previous) => ({
+                ...previous,
+                loading: false,
+                error: errorMessage(error) || t('unknownError'),
+              }));
+              return;
+            }
+            if (!isCurrentLoad()) return;
+            if (!result || result.ok !== true || !result.value || !result.value.policy) {
+              const detail = result && result.ok === false ? errorMessage(result.error) : '';
+              setRetryState((previous) => ({
+                ...previous,
+                loading: false,
+                error: detail || t('unknownError'),
+              }));
+              return;
+            }
+            setRetryState({
+              loading: false,
+              data: result.value,
+              error: null,
+              saving: false,
+              saveError: null,
+              saved: false,
+            });
+            setRetryDraft(draftFromRetryPolicy(result.value.policy, result.value.defaults));
+          }, [calls]);
+
           useEffect(() => {
             void loadStatus();
             void loadModelFilter();
-          }, [loadStatus, loadModelFilter]);
+            void loadRetryPolicy();
+          }, [loadStatus, loadModelFilter, loadRetryPolicy]);
 
           const refresh = async () => {
             setNotice(null);
-            // Keep an unsaved draft intact while still refreshing account status.
-            await Promise.all([loadStatus(), filterDirty ? Promise.resolve() : loadModelFilter()]);
+            // Keep unsaved drafts intact while still refreshing account status.
+            await Promise.all([
+              loadStatus(),
+              filterDirty ? Promise.resolve() : loadModelFilter(),
+              retryDirty ? Promise.resolve() : loadRetryPolicy(),
+            ]);
           };
 
           const startLogin = async (useNew) => {
@@ -1310,9 +1673,92 @@ window.__ModuleLoader__.load({
             }));
           };
 
+          const updateRetryDraft = (patch) => {
+            if (!retryState.data || !retryState.data.editable || retryState.saving || retryState.loading) return;
+            setRetryDraft((previous) => (previous ? { ...previous, ...patch } : previous));
+            setRetryState((previous) => ({ ...previous, saved: false, saveError: null }));
+          };
+
+          const toggleRetryCode = (code, enabled) => {
+            if (!retryState.data || !retryState.data.editable || retryState.saving || retryState.loading) return;
+            setRetryDraft((previous) => {
+              if (!previous) return previous;
+              const next = previous.retryableCodes.filter((item) => item !== code);
+              if (enabled) next.push(code);
+              return { ...previous, retryableCodes: next };
+            });
+            setRetryState((previous) => ({ ...previous, saved: false, saveError: null }));
+          };
+
+          const resetRetryPolicy = () => {
+            if (!retryState.data || retryState.saving || retryState.loading) return;
+            setRetryDraft(draftFromRetryPolicy(retryState.data.policy, retryState.data.defaults));
+            setRetryState((previous) => ({ ...previous, saved: false, saveError: null }));
+          };
+
+          const restoreDefaultRetryPolicy = () => {
+            if (!retryState.data || !retryState.data.editable || retryState.saving || retryState.loading) return;
+            setRetryDraft(draftFromRetryPolicy(retryState.data.defaults, retryState.data.defaults));
+            setRetryState((previous) => ({ ...previous, saved: false, saveError: null }));
+          };
+
+          const saveRetryPolicy = async () => {
+            if (!calls || !retryState.data || retryState.saving || retryState.loading || !retryState.data.editable) return;
+            const parsed = parseRetryDraft(retryDraft);
+            if (!parsed) {
+              setRetryState((previous) => ({ ...previous, saved: false, saveError: t('retryInvalidInput') }));
+              return;
+            }
+            setRetryState((previous) => ({ ...previous, saving: true, saved: false, saveError: null }));
+            let result;
+            try {
+              result = await calls.setRetryPolicy(parsed);
+            } catch (error) {
+              if (!alive.current) return;
+              setRetryState((previous) => ({
+                ...previous,
+                saving: false,
+                saveError: errorMessage(error) || t('unknownError'),
+              }));
+              return;
+            }
+            if (!alive.current) return;
+            if (result && result.ok === true && result.value && typeof result.value === 'object') {
+              const value = result.value;
+              if (value.status === 'saved' && value.policy) {
+                const nextData = { ...retryState.data, policy: value.policy };
+                setRetryState({
+                  loading: false,
+                  data: nextData,
+                  error: null,
+                  saving: false,
+                  saveError: null,
+                  saved: true,
+                });
+                setRetryDraft(draftFromRetryPolicy(value.policy, nextData.defaults));
+                return;
+              }
+              if (value.status === 'error') {
+                setRetryState((previous) => ({
+                  ...previous,
+                  saving: false,
+                  saveError: value.message || t('unknownError'),
+                }));
+                return;
+              }
+            }
+            const detail = result && result.ok === false ? errorMessage(result.error) : '';
+            setRetryState((previous) => ({
+              ...previous,
+              saving: false,
+              saveError: detail || t('unknownError'),
+            }));
+          };
+
           const data = status.data;
           const busy = loginBusy || logout.busy;
           const filterDirty = filter.data ? !sameMembers(filterDraft, filter.data.hiddenModels) : false;
+          const retryDirty = retryState.data ? retryDraftDiffers(retryDraft, retryState.data.policy) : false;
           const filterControlsDisabled =
             !filter.data ||
             !filter.data.editable ||
@@ -1322,7 +1768,24 @@ window.__ModuleLoader__.load({
             loginBusy ||
             logout.busy ||
             logout.confirming;
-          const refreshDisabled = status.loading || busy || filter.loading || filter.saving || logout.confirming || !calls;
+          const retryControlsDisabled =
+            !retryState.data ||
+            !retryState.data.editable ||
+            retryState.loading ||
+            retryState.saving ||
+            status.loading ||
+            loginBusy ||
+            logout.busy ||
+            logout.confirming;
+          const refreshDisabled =
+            status.loading ||
+            busy ||
+            filter.loading ||
+            filter.saving ||
+            retryState.loading ||
+            retryState.saving ||
+            logout.confirming ||
+            !calls;
 
           // Move keyboard focus with the inline controls that replace a clicked
           // action, and return it to a stable control when the action settles.
@@ -1985,6 +2448,365 @@ window.__ModuleLoader__.load({
             );
           };
 
+          const renderRetryPolicyGroup = () => {
+            const heading = h('h3', { id: retryHeadingId, className: 'siwc-group-title' }, t('retryGroup'));
+            if (!retryState.data && retryState.loading) {
+              return h(
+                'section',
+                { className: 'siwc-group', 'aria-labelledby': retryHeadingId, 'aria-busy': true },
+                heading,
+                h(
+                  'div',
+                  { className: 'siwc-card' },
+                  h(
+                    'div',
+                    { className: 'siwc-loading', role: 'status', 'aria-live': 'polite' },
+                    h('span', null, t('retryLoading')),
+                    h(Progress, { label: t('retryLoading') }),
+                  ),
+                ),
+              );
+            }
+            if (!retryState.data || !retryDraft) {
+              return h(
+                'section',
+                { className: 'siwc-group', 'aria-labelledby': retryHeadingId },
+                heading,
+                h(
+                  'div',
+                  { className: 'siwc-card' },
+                  h(
+                    'div',
+                    { className: 'siwc-row' },
+                    h(Alert, {
+                      tone: 'error',
+                      title: t('retryLoadError'),
+                      children: retryState.error || undefined,
+                      action: calls
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'siwc-button',
+                              onClick: () => void loadRetryPolicy(),
+                              disabled: retryState.loading,
+                            },
+                            t('retry'),
+                          )
+                        : undefined,
+                    }),
+                  ),
+                ),
+              );
+            }
+
+            const editable = retryState.data.editable === true;
+            const codeSet = new Set(retryDraft.retryableCodes);
+            const customCodes = retryDraft.retryableCodes.filter(
+              (code) => code !== 'SIWC_SHARING_LIMIT' && code !== 'QUOTA' && !OTHER_RETRY_CODES.includes(code),
+            );
+            const extraCodes = [...OTHER_RETRY_CODES, ...customCodes];
+            const isDefaultDraft = !retryDraftDiffers(retryDraft, retryState.data.defaults);
+            const modeId = `${retryHeadingId}-mode`;
+            const maxRetriesId = `${retryHeadingId}-max`;
+            const initDelayId = `${retryHeadingId}-init-delay`;
+            const maxDelayId = `${retryHeadingId}-max-delay`;
+            const jitterId = `${retryHeadingId}-jitter`;
+
+            const body = [
+              h(
+                'div',
+                { className: 'siwc-row' },
+                h(
+                  'div',
+                  { className: 'siwc-row-main' },
+                  h('div', { className: 'siwc-row-description' }, t('retryDescription')),
+                ),
+              ),
+            ];
+
+            if (!editable) {
+              body.push(
+                h(
+                  'div',
+                  { className: 'siwc-row' },
+                  h(Alert, { tone: 'neutral', children: t('retryNotEditable') }),
+                ),
+              );
+            }
+            if (retryState.saveError) {
+              body.push(
+                h(
+                  'div',
+                  { className: 'siwc-row' },
+                  h(Alert, { tone: 'error', title: t('retrySaveFailed'), children: retryState.saveError }),
+                ),
+              );
+            }
+            if (retryState.saved) {
+              body.push(
+                h(
+                  'div',
+                  { className: 'siwc-row' },
+                  h(Alert, { tone: 'success', children: t('retrySaved') }),
+                ),
+              );
+            }
+
+            body.push(
+              h(
+                'div',
+                { className: 'siwc-row' },
+                h(
+                  'div',
+                  { className: 'siwc-row-main' },
+                  h('label', { className: 'siwc-row-label', htmlFor: modeId }, t('retryMode')),
+                ),
+                h(
+                  'div',
+                  { className: 'siwc-retry-control' },
+                  h(
+                    'select',
+                    {
+                      id: modeId,
+                      className: 'siwc-retry-select',
+                      value: retryDraft.mode,
+                      disabled: retryControlsDisabled,
+                      onChange: (event) => updateRetryDraft({ mode: event.target.value }),
+                    },
+                    h('option', { value: 'normal' }, t('retryModeNormal')),
+                    h('option', { value: 'always' }, t('retryModeAlways')),
+                  ),
+                ),
+              ),
+            );
+
+            if (retryDraft.mode === 'normal') {
+              body.push(
+                h(
+                  'div',
+                  { className: 'siwc-row' },
+                  h(
+                    'div',
+                    { className: 'siwc-row-main' },
+                    h('label', { className: 'siwc-row-label', htmlFor: maxRetriesId }, t('retryMaxRetries')),
+                    h('div', { className: 'siwc-row-description' }, t('retryMaxRetriesHint')),
+                  ),
+                  h(
+                    'div',
+                    { className: 'siwc-retry-control' },
+                    h('input', {
+                      id: maxRetriesId,
+                      type: 'number',
+                      min: 0,
+                      step: 1,
+                      className: 'siwc-retry-input',
+                      value: retryDraft.maxRetries,
+                      disabled: retryControlsDisabled,
+                      onChange: (event) => updateRetryDraft({ maxRetries: event.target.value }),
+                    }),
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'siwc-row' },
+                  h(
+                    'div',
+                    { className: 'siwc-row-main' },
+                    h('div', { className: 'siwc-row-label' }, t('retrySharingLimit')),
+                    h('div', { className: 'siwc-row-description' }, t('retrySharingLimitHint')),
+                  ),
+                  h(
+                    'label',
+                    {
+                      className: `siwc-filter-toggle${retryControlsDisabled ? ' siwc-filter-toggle-disabled' : ''}`,
+                    },
+                    h('input', {
+                      type: 'checkbox',
+                      className: 'siwc-filter-checkbox',
+                      checked: codeSet.has('SIWC_SHARING_LIMIT'),
+                      disabled: retryControlsDisabled,
+                      onChange: (event) => toggleRetryCode('SIWC_SHARING_LIMIT', event.target.checked),
+                      'aria-label': t('retrySharingLimit'),
+                    }),
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'siwc-row' },
+                  h(
+                    'div',
+                    { className: 'siwc-row-main' },
+                    h('div', { className: 'siwc-row-label' }, t('retryQuota')),
+                    h('div', { className: 'siwc-row-description' }, t('retryQuotaHint')),
+                  ),
+                  h(
+                    'label',
+                    {
+                      className: `siwc-filter-toggle${retryControlsDisabled ? ' siwc-filter-toggle-disabled' : ''}`,
+                    },
+                    h('input', {
+                      type: 'checkbox',
+                      className: 'siwc-filter-checkbox',
+                      checked: codeSet.has('QUOTA'),
+                      disabled: retryControlsDisabled,
+                      onChange: (event) => toggleRetryCode('QUOTA', event.target.checked),
+                      'aria-label': t('retryQuota'),
+                    }),
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'siwc-row' },
+                  h(
+                    'div',
+                    { className: 'siwc-row-main' },
+                    h(
+                      'details',
+                      { className: 'siwc-log-detail' },
+                      h('summary', null, t('retryOtherCodes')),
+                      h(
+                        'div',
+                        { className: 'siwc-retry-codes' },
+                        extraCodes.map((code) =>
+                          h(
+                            'label',
+                            {
+                              key: code,
+                              className: `siwc-filter-toggle${retryControlsDisabled ? ' siwc-filter-toggle-disabled' : ''}`,
+                            },
+                            h('input', {
+                              type: 'checkbox',
+                              className: 'siwc-filter-checkbox',
+                              checked: codeSet.has(code),
+                              disabled: retryControlsDisabled,
+                              onChange: (event) => toggleRetryCode(code, event.target.checked),
+                            }),
+                            h('span', { className: 'siwc-filter-slug' }, code),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            body.push(
+              h(
+                'div',
+                { className: 'siwc-row' },
+                h(
+                  'div',
+                  { className: 'siwc-row-main' },
+                  h('div', { className: 'siwc-row-label' }, t('retryBackoff')),
+                  h('div', { className: 'siwc-row-description' }, t('retryMaxDelayHint')),
+                  h(
+                    'div',
+                    { className: 'siwc-retry-grid' },
+                    h(
+                      'div',
+                      { className: 'siwc-retry-field' },
+                      h('label', { htmlFor: initDelayId }, t('retryInitialDelay')),
+                      h('input', {
+                        id: initDelayId,
+                        type: 'number',
+                        min: 1,
+                        step: 100,
+                        className: 'siwc-retry-input',
+                        value: retryDraft.initialDelayMs,
+                        disabled: retryControlsDisabled,
+                        onChange: (event) => updateRetryDraft({ initialDelayMs: event.target.value }),
+                      }),
+                    ),
+                    h(
+                      'div',
+                      { className: 'siwc-retry-field' },
+                      h('label', { htmlFor: maxDelayId }, t('retryMaxDelay')),
+                      h('input', {
+                        id: maxDelayId,
+                        type: 'number',
+                        min: 1,
+                        step: 1000,
+                        className: 'siwc-retry-input',
+                        value: retryDraft.maxDelayMs,
+                        disabled: retryControlsDisabled,
+                        onChange: (event) => updateRetryDraft({ maxDelayMs: event.target.value }),
+                      }),
+                    ),
+                    h(
+                      'div',
+                      { className: 'siwc-retry-field' },
+                      h('label', { htmlFor: jitterId }, t('retryJitterRatio')),
+                      h('input', {
+                        id: jitterId,
+                        type: 'number',
+                        min: 0,
+                        max: 1,
+                        step: 0.05,
+                        className: 'siwc-retry-input',
+                        value: retryDraft.jitterRatio,
+                        disabled: retryControlsDisabled,
+                        onChange: (event) => updateRetryDraft({ jitterRatio: event.target.value }),
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+            );
+
+            if (editable) {
+              body.push(
+                h(
+                  'div',
+                  { className: 'siwc-filter-actions' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'siwc-button siwc-button-primary',
+                      onClick: () => void saveRetryPolicy(),
+                      disabled: retryControlsDisabled || !retryDirty,
+                    },
+                    retryState.saving ? t('retrySaving') : t('retrySave'),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'siwc-button',
+                      onClick: resetRetryPolicy,
+                      disabled: retryControlsDisabled || !retryDirty,
+                    },
+                    t('retryReset'),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'siwc-button',
+                      onClick: restoreDefaultRetryPolicy,
+                      disabled: retryControlsDisabled || isDefaultDraft,
+                    },
+                    t('retryRestoreDefaults'),
+                  ),
+                  retryDirty ? h('span', { className: 'siwc-hint' }, t('retryUnsaved')) : null,
+                ),
+              );
+            }
+
+            return h(
+              'section',
+              {
+                className: 'siwc-group',
+                'aria-labelledby': retryHeadingId,
+                'aria-busy': retryState.loading || retryState.saving,
+              },
+              heading,
+              h('div', { className: 'siwc-card' }, ...body),
+            );
+          };
+
           const renderQuotaGroup = () => {
             const usageUrl =
               typeof data.usageUrl === 'string' && /^https:\/\/(?:[\w-]+\.)*chatgpt\.com\//i.test(data.usageUrl)
@@ -2034,7 +2856,7 @@ window.__ModuleLoader__.load({
               'div',
               {
                 className: 'siwc-settings',
-                'aria-busy': status.loading || busy || filter.loading || filter.saving,
+                'aria-busy': status.loading || busy || filter.loading || filter.saving || retryState.loading || retryState.saving,
               },
               h(
                 'div',
@@ -2062,6 +2884,7 @@ window.__ModuleLoader__.load({
               data ? renderAccountGroup() : null,
               data?.requestLog ? renderRequestLog(data.requestLog) : null,
               data ? renderQuotaGroup() : null,
+              calls && (retryState.loading || retryState.data || retryState.error) ? renderRetryPolicyGroup() : null,
               calls && (filter.loading || filter.data || filter.error) ? renderModelFilterGroup() : null,
             ),
           );

@@ -86,6 +86,8 @@ OpenAI 端点**不可配置**（防止 token 被发往其他地址）。
 
 **套餐额度** 卡片会明确显示 **不可用**。OpenAI 目前只对 SIWC 开放 `/v1/models` 和 `/v1/responses` 两个公开接口，没有提供受支持的方式来读取 ChatGPT 套餐的剩余额度或重置时间。此页面不会调用未公开的 ChatGPT 后端接口、借用其他应用的 Codex 凭据，也不会估算数字。点击 **在 ChatGPT 中查看用量** 可打开官方用量页。支持的接口约定和用量上限错误请见 OpenAI 的[模型与推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)与[错误与恢复](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery)文档。
 
+**请求重试** 卡片可直接查看并修改 `retryPolicy`（重试模式、最大重试次数、`SIWC_SHARING_LIMIT` / `QUOTA` 与其他可重试错误码、退避等待时间，以及恢复默认），保存后通过 DSH 的 ConfigEditor 持久化并实时生效，无需重启 DSH。
+
 **模型过滤** 卡片会列出当前已登录账号的 `/v1/models` 返回的模型（包括当前已隐藏的模型），每个模型有 **隐藏** 复选框。点击 **保存过滤设置** 会通过 DSH 的 ConfigEditor 把选择持久化到插件的 `hiddenModels` 设置；**重置** 会放弃未保存的更改。已配置但不在当前账号目录中的隐藏 ID 会单独列出，方便重新显示。保存后会通知 DSH 更新模型目录，无需重启插件。如果当前配置不提供插件配置编辑，此卡片为只读；未登录时会显示登录提示和已保存的隐藏 ID。
 
 ## 登录

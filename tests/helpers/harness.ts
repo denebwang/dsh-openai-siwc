@@ -15,6 +15,7 @@ import { Config, applyWith } from '../../src/index.ts'
 import type { SiwcAdapter } from '../../src/adapter.ts'
 import type { OpenBrowser } from '../../src/browser.ts'
 import type { ModelFilterController } from '../../src/model-filter.ts'
+import type { RetryPolicyController } from '../../src/retry-policy.ts'
 import type { SiwcSession } from '../../src/session.ts'
 import type { MockOpenAI } from './mock-openai.ts'
 
@@ -41,6 +42,7 @@ export async function mountHarness(
   credentialsPath?: string,
   openBrowser?: OpenBrowser,
   modelFilter?: ModelFilterController,
+  retryPolicy?: RetryPolicyController,
 ): Promise<Harness> {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-siwc-'))
   const path = credentialsPath ?? join(dir, '.credentials.yaml')
@@ -56,7 +58,7 @@ export async function mountHarness(
     inject: ['llm', 'credentials', 'authorization'],
     apply: (c: Context) => {
       parsedConfig = Config(config as never) as Config
-      handles = applyWith(c, parsedConfig, mock.endpoints, 5_000, openBrowser, modelFilter)
+      handles = applyWith(c, parsedConfig, mock.endpoints, 5_000, openBrowser, modelFilter, retryPolicy)
     },
   })
   return {

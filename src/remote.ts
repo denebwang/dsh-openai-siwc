@@ -9,6 +9,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { AuthorizationService } from '@deepseek-ai/dsh-authorization'
+import type { ResolvedNormalRetryPolicy, ResolvedRetryPolicy, RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { SiwcAdapter } from './adapter.ts'
 import type { OpenBrowser } from './browser.ts'
@@ -16,6 +17,7 @@ import { readStatusFacts, runLogin } from './commands.ts'
 import { normalizeHiddenModels, type ModelFilterController } from './model-filter.ts'
 import { USAGE_SETTINGS_URL } from './protocol.ts'
 import { redact } from './redact.ts'
+import { defaultSiwcRetryPolicy, resolveSiwcRetryPolicy, type RetryPolicyController, type SiwcRetryPolicyInput } from './retry-policy.ts'
 import type { SiwcSession } from './session.ts'
 import type { LogStatus } from './request-log.ts'
 
@@ -80,6 +82,17 @@ export type SiwcUiModelFilterResult =
   | { status: 'saved'; hiddenModels: string[] }
   | { status: 'error'; message: string }
 
+/** Retry policy state for the settings page; contains no secrets. */
+export interface SiwcUiRetryPolicyState {
+  editable: boolean
+  policy: ResolvedRetryPolicy
+  defaults: ResolvedNormalRetryPolicy
+}
+
+export type SiwcUiRetryPolicyResult =
+  | { status: 'saved'; policy: ResolvedRetryPolicy }
+  | { status: 'error'; message: string }
+
 export interface SiwcRemoteDeps {
   session: SiwcSession
   adapter: SiwcAdapter
@@ -87,6 +100,7 @@ export interface SiwcRemoteDeps {
   openBrowser: OpenBrowser
   authorizeUrl: string
   modelFilter: ModelFilterController
+  retryPolicy: RetryPolicyController
   /** Announce that the advertised DSH catalog changed after a filter edit. */
   onModelsUpdated: () => void
 }
@@ -203,6 +217,42 @@ export class SiwcUiRemote extends TypertRemoteService {
     return { status: 'saved', hiddenModels: normalized }
   }
 
+  async getRetryPolicy(): Promise<SiwcUiRetryPolicyState> {
+    return {
+      editable: this.deps.retryPolicy.editable(),
+      policy: this.deps.retryPolicy.current(),
+      defaults: defaultSiwcRetryPolicy(),
+    }
+  }
+
+  /**
+   * Replace the saved retry policy. The policy is volatile plugin Config,
+   * persisted through ConfigEditor and immediately re-registered on `ctx.llm`
+   * so DSH's retry executor picks it up on the next agent step.
+   */
+  async setRetryPolicy(policy: RetryPolicyConfig): Promise<SiwcUiRetryPolicyResult> {
+    if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
+      return { status: 'error', message: 'The retry policy must be a configuration object.' }
+    }
+    try {
+      resolveSiwcRetryPolicy(policy as SiwcRetryPolicyInput)
+    } catch (error) {
+      return { status: 'error', message: messageOf(error) }
+    }
+    if (!this.deps.retryPolicy.editable()) {
+      return {
+        status: 'error',
+        message: 'Retry policy cannot be saved in this profile because plugin configuration editing is unavailable.',
+      }
+    }
+    try {
+      const saved = await this.deps.retryPolicy.update(policy as SiwcRetryPolicyInput)
+      return { status: 'saved', policy: saved }
+    } catch (error) {
+      return { status: 'error', message: messageOf(error) }
+    }
+  }
+
   /**
    * Start a browser sign-in. `useNew` mirrors `/siwc login new`: false reuses
    * the current saved registration (or the most recent saved one after
@@ -258,5 +308,7 @@ export class SiwcUiRemote extends TypertRemoteService {
 markRemote(SiwcUiRemote.prototype, 'getStatus')
 markRemote(SiwcUiRemote.prototype, 'getModelFilter')
 markRemote(SiwcUiRemote.prototype, 'setHiddenModels')
+markRemote(SiwcUiRemote.prototype, 'getRetryPolicy')
+markRemote(SiwcUiRemote.prototype, 'setRetryPolicy')
 markRemote(SiwcUiRemote.prototype, 'login')
 markRemote(SiwcUiRemote.prototype, 'logout')
