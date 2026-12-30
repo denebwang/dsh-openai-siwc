@@ -1,17 +1,24 @@
 /**
  * Mapping from SIWC/Responses failures to DSH `LlmError` codes, following the
- * official errors-and-recovery page. Retryability is decided by DSH's default
- * retryable set (`RATE_LIMIT`, `SERVER`, `TIMEOUT`, `TRANSPORT`,
- * `EMPTY_RESPONSE`): transient conditions map into it, everything the docs say
- * must not be repeated maps outside it. Messages carry codes/types, status,
- * request id and official guidance — never a response body verbatim.
+ * official errors-and-recovery page. Retryability is decided by the provider's
+ * `retryPolicy` (which defaults to DSH's transient set plus `SIWC_SHARING_LIMIT`
+ * and `QUOTA`): recoverable or quota-throttled conditions map into it, while
+ * permanent request/account failures map outside it. Messages carry codes/types,
+ * status, request id and official guidance — never a response body verbatim.
  */
-import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, isContextWindowExceededError } from '@deepseek-ai/dsh-llm'
+import {
+  CONTEXT_WINDOW_EXCEEDED_CODE,
+  LlmError,
+  QUOTA_EXCEEDED_CODE,
+  isContextWindowExceededError,
+  isQuotaExceededError,
+} from '@deepseek-ai/dsh-llm'
 import type { ProviderRequestId } from '@deepseek-ai/dsh-llm'
 import { USAGE_SETTINGS_URL } from './protocol.ts'
 import { redact } from './redact.ts'
 
 export const SIGN_IN_HINT = 'Sign in again with "/siwc login" (Continue with ChatGPT).'
+export const SIWC_SHARING_LIMIT_CODE = 'SIWC_SHARING_LIMIT'
 
 interface Mapping {
   code: string
@@ -30,9 +37,9 @@ const STRUCTURED: Record<string, Mapping> = {
   },
   subscription_sharing_usage_limit_exceeded: {
     // The generic QUOTA UI hides provider detail and implies account exhaustion.
-    // This limit does not identify a scope or reset time. Do not retry it.
-    code: 'SIWC_SHARING_LIMIT',
-    advice: `OpenAI reported a ChatGPT subscription sharing limit, not necessarily an empty plan. Pause requests and check usage windows and app limits at ${USAGE_SETTINGS_URL}.`,
+    // Keep a distinct code while allowing bounded retries via the provider retry policy.
+    code: SIWC_SHARING_LIMIT_CODE,
+    advice: `OpenAI reported a ChatGPT subscription sharing limit, not necessarily an empty plan. Check usage windows and app limits at ${USAGE_SETTINGS_URL}.`,
   },
   subscription_sharing_usage_unavailable: {
     code: 'SERVER',
@@ -127,8 +134,14 @@ export function providerError(f: ProviderErrorFacts): LlmError {
         : Object.hasOwn(GENERIC_PROVIDER_ERRORS, code) ? GENERIC_PROVIDER_ERRORS[code] : undefined
   const known = mappingFor(f.errorCode) ?? mappingFor(f.errorType)
   let mapping = known ?? byStatus(f.status)
-  if (!known && isContextWindowExceededError(`${f.errorCode ?? ''} ${f.errorType ?? ''} ${detail}`)) {
+  const detailText = `${f.errorCode ?? ''} ${f.errorType ?? ''} ${detail}`
+  if (!known && isContextWindowExceededError(detailText)) {
     mapping = { code: CONTEXT_WINDOW_EXCEEDED_CODE, advice: 'The conversation exceeds the model context window.' }
+  } else if (!known && isQuotaExceededError(detailText)) {
+    mapping = {
+      code: QUOTA_EXCEEDED_CODE,
+      advice: `OpenAI reported a usage or quota limit. Check usage windows and plan limits at ${USAGE_SETTINGS_URL}.`,
+    }
   }
   const errorType = f.errorType && f.errorType !== f.errorCode ? f.errorType : undefined
   const facts = [

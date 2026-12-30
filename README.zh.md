@@ -55,6 +55,22 @@ DSH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" 
     hiddenModels:
       - model-slug-to-hide
       - another-model-slug         # 精确模型 ID；修改无需重启即可生效
+    retryPolicy:                   # 实时生效的请求重试策略（由 dsh-llm-retry 执行）
+      mode: normal                 # 或 "always"
+      maxRetries: 5                # 默认最多自动重试 5 次
+      retryableCodes:              # 默认包含 SIWC_SHARING_LIMIT 和 QUOTA
+        - EMPTY_RESPONSE
+        - INVALID_TOOL_ARGUMENTS
+        - RATE_LIMIT
+        - SERVER
+        - TIMEOUT
+        - TRANSPORT
+        - SIWC_SHARING_LIMIT
+        - QUOTA
+      backoff:
+        initialDelayMs: 1000       # 默认初始退避 1000 ms
+        maxDelayMs: 30000          # 默认最大退避 30000 ms（normal 模式下也是 Retry-After 上限）
+        jitterRatio: 0.1           # 默认抖动比例 0.1
     errorLogging: true               # 将脱敏的请求错误记录到本地
     streamIdleTimeoutMs: 300000      # 流式响应允许的最长静默时间
     maxRequestImageBytes: 20971520   # 单个请求的 base64 图片上限，超出时由 DSH 卸载最早的图片
@@ -138,7 +154,8 @@ OpenAI 端点**不可配置**（防止 token 被发往其他地址）。
 | 登录报 "Registration incomplete" | 回调中没有颁发的 client_id。重新登录 |
 | 登录报 "ID token failed validation" | ID token 未通过签名或 claim 校验，插件拒绝保存。检查系统时间后重试 |
 | `SIWC_INVALID_PROMPT`（`invalid_prompt`） | OpenAI 拒绝了提示词。请结合上游详情检查请求和上下文，修改后再提交。不会自动重试。 |
-| `SIWC_SHARING_LIMIT`（`subscription_sharing_usage_limit_exceeded`） | 暂停请求，在 <https://chatgpt.com/settings/usage> 核对相应周期。仅凭此错误无法断定整个套餐已耗尽或推断重置时间。不会自动重试。 |
+| `SIWC_SHARING_LIMIT`（`subscription_sharing_usage_limit_exceeded`） | OpenAI 返回了订阅共享用量限制（不代表套餐已用尽）。默认按 `retryPolicy` 自动重试最多 5 次（`1s`–`30s` 指数退避，可实时配置）。若多次重试后仍失败，请在 <https://chatgpt.com/settings/usage> 核对相应周期。 |
+| `QUOTA`（`insufficient_quota` 等额度耗尽错误） | OpenAI 返回了额度或用量限制。默认按 `retryPolicy` 自动重试最多 5 次（可实时配置）。若多次重试后仍失败，请在 <https://chatgpt.com/settings/usage> 核对用量。 |
 | `SIWC_NOT_ELIGIBLE` | 该用户、workspace 或策略不支持 plan usage。不会重试 |
 | `SIWC_UNSUPPORTED_CAPABILITY` | 请求中包含不支持的输入、工具或模型；错误信息里的 `param=` 指出了具体是哪一项 |
 | `AUTH`（401） | token 或权限未被接受。先执行 `/siwc status`；只有当会话确认已被撤销时才需要重新登录 |

@@ -17,6 +17,7 @@ import {
   type LlmResolvedModelInfo,
   type ModelModality,
   type ReasoningEffortId,
+  type ResolvedRetryPolicy,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import { providerError, requestIdOf, retryAfterMs } from './errors.ts'
@@ -50,6 +51,8 @@ export interface AdapterConfig {
   maxRequestImageBytes: number
   /** Exact model slugs to omit from the advertised DSH catalog; read on every listing. */
   hiddenModels: () => readonly string[]
+  /** Resolved provider retry policy exposed to DSH's retry executor. */
+  retryPolicy: () => ResolvedRetryPolicy
 }
 
 /**
@@ -157,6 +160,10 @@ export class SiwcAdapter extends LlmAdapter {
 
   override providerInfo(provider: string): LlmProviderInfo {
     return { id: provider, name: PROVIDER_NAME }
+  }
+
+  override providerRetryPolicy(_provider: string): ResolvedRetryPolicy {
+    return this.config.retryPolicy()
   }
 
   invalidateCatalog() {

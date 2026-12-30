@@ -1,7 +1,7 @@
 {
   "name": "@hackforjoy/dsh-openai-siwc",
   "description": "Independently maintained fork of @hackforjoy/dsh-openai-siwc: DeepSeek Harness (DSH) LLM provider using OpenAI Sign in with ChatGPT (ChatGPT plan usage for open-source clients). Based on the original plugin by kai-xx and contributors. Not affiliated with OpenAI or DeepSeek.",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "license": "MIT",
   "author": "kai-xx (https://github.com/kai-xx)",
   "contributors": [

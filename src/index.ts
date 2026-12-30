@@ -11,23 +11,27 @@ import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-authorization'
 import type {} from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-credentials'
-import type {} from '@deepseek-ai/dsh-llm'
+import type { RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
 import { PROVIDER, SiwcAdapter, type AdapterConfig } from './adapter.ts'
 import { openSystemBrowser, type OpenBrowser } from './browser.ts'
 import { createSiwcCommand } from './commands.ts'
 import { createSignInFlow } from './flow.ts'
 import { createConfigModelFilter, type ConfigEditorLike, type ModelFilterController } from './model-filter.ts'
 import { OFFICIAL_ENDPOINTS, type SiwcEndpoints } from './protocol.ts'
+import { redact } from './redact.ts'
 import { SiwcUiRemote } from './remote.ts'
+import { SiwcRetryPolicySchema, resolveSiwcRetryPolicy, retryPolicyEquals } from './retry-policy.ts'
 import { SiwcSession } from './session.ts'
 import { PLUGIN_NAME, SESSION_KEY } from './store.ts'
 
 export const name = PLUGIN_NAME
 export const inject = ['llm', 'credentials', 'authorization']
 
-export interface Config extends Omit<AdapterConfig, 'hiddenModels'> {
+export interface Config extends Omit<AdapterConfig, 'hiddenModels' | 'retryPolicy'> {
   /** Exact model slugs hidden from DSH's advertised catalog; edits apply to the live list. */
   hiddenModels: Volatile<string[]>
+  /** Provider-owned model-request retry policy; defaults include bounded retries for sharing-limit and quota failures. */
+  retryPolicy: Volatile<RetryPolicyConfig | undefined>
 }
 
 /** Raw input accepted by the Config schema. */
@@ -35,6 +39,7 @@ export interface ConfigInput {
   defaultContextWindow?: number | null
   models?: Record<string, { contextWindow?: number }> | null
   hiddenModels?: string[] | null
+  retryPolicy?: RetryPolicyConfig | null
   errorLogging?: boolean | null
   streamIdleTimeoutMs?: number | null
   maxRequestImageBytes?: number | null
@@ -57,6 +62,9 @@ export const Config: ConfigSchema = z.object({
   })).default({}).description('Per-model overrides keyed by model slug.'),
   hiddenModels: z.array(z.string()).default([])
     .description('Exact model slugs hidden from the DSH model picker. Changes apply without restarting the plugin.')
+    .volatile(),
+  retryPolicy: SiwcRetryPolicySchema
+    .description('Model-request retry policy. Defaults retry transient failures, SIWC_SHARING_LIMIT, and QUOTA up to 5 times with backoff.')
     .volatile(),
   errorLogging: z.boolean().default(true)
     .description('Write redacted OpenAI request failures to state/openai-siwc/errors.jsonl in the DSH home.'),
@@ -81,22 +89,42 @@ export function applyWith(
   const logger = ctx.logger(PLUGIN_NAME)
   const credentials = () => ctx.credentials
   const session = new SiwcSession(credentials, endpoints, logger)
-  const { hiddenModels: liveHiddenModels, ...adapterOptions } = config
+  const { hiddenModels: liveHiddenModels, retryPolicy: liveRetryPolicy, ...adapterOptions } = config
   const filterController = modelFilterController ?? createConfigModelFilter({
     entry: () => (ctx.fiber as unknown as { entry?: unknown }).entry,
     hiddenModels: liveHiddenModels,
     configEditor: () => ctx.get('configEditor') as ConfigEditorLike | undefined,
   })
+  let activeRetryPolicy = resolveSiwcRetryPolicy(liveRetryPolicy.get())
   const adapter = new SiwcAdapter(session, endpoints, {
     ...adapterOptions,
     hiddenModels: () => filterController.current(),
+    retryPolicy: () => activeRetryPolicy,
   }, logger, () => ctx.get('attachments'))
   const notifyModelsUpdated = () => ctx.emit('llm/models-updated', PROVIDER)
 
-  ctx.llm.registerAdapter([PROVIDER], adapter)
+  const registration = ctx.llm.registerAdapter([PROVIDER], adapter)
   ctx.authorization.registerFlow(createSignInFlow({ credentials, endpoints, logger, callbackTimeoutMs }))
   const loaderEvents = ctx as unknown as { on(event: 'loader/volatile-update', listener: () => void): void }
-  loaderEvents.on('loader/volatile-update', notifyModelsUpdated)
+  loaderEvents.on('loader/volatile-update', () => {
+    notifyModelsUpdated()
+    let nextPolicy: typeof activeRetryPolicy
+    try {
+      nextPolicy = resolveSiwcRetryPolicy(liveRetryPolicy.get())
+    } catch (error) {
+      logger.warn('invalid retryPolicy update ignored: %s', redact(error instanceof Error ? error.message : String(error)))
+      return
+    }
+    if (retryPolicyEquals(nextPolicy, activeRetryPolicy)) return
+    const previous = activeRetryPolicy
+    activeRetryPolicy = nextPolicy
+    try {
+      if (typeof registration?.replace === 'function') registration.replace([PROVIDER])
+    } catch (error) {
+      activeRetryPolicy = previous
+      logger.warn('failed to apply retryPolicy update: %s', redact(error instanceof Error ? error.message : String(error)))
+    }
+  })
   ctx.on('credentials/record-updated', (key) => {
     if (key === SESSION_KEY) {
       adapter.invalidateCatalog()

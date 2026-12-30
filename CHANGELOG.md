@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.3] - 2026-12-30
+
+- Added a live-configurable `retryPolicy` for `openai-siwc` (`providerRetryPolicy` + volatile `Config.retryPolicy` with live `registration.replace`), defaulting to bounded `normal` retries (`maxRetries: 5`, `1s`–`30s` exponential backoff, `0.1` jitter) that include `SIWC_SHARING_LIMIT` and `QUOTA` alongside DSH's default transient codes.
+- Classified unrecognized quota-exhausted HTTP and stream errors (`insufficient_quota`, `usage_limit_reached`, etc.) as `QUOTA` while keeping `subscription_sharing_usage_limit_exceeded` distinct as `SIWC_SHARING_LIMIT`.
+
 ## [0.4.2] - 2026-12-27
 
 - Target the DSH 0.4.0-rc.1 SDK (Cordis 4.3, Schemastery 3.21), retaining support for DSH 0.3 from 0.3.0-rc.5. The settings Client resolves `remote:openaiSiwc` first and falls back to the legacy service key. Package, provider and credential identifiers are unchanged.

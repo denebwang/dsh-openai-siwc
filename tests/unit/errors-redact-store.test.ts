@@ -47,6 +47,21 @@ describe('providerError mapping (errors-and-recovery)', () => {
     expect(providerError({ status: 400, errorCode: 'context_length_exceeded' }).code).toBe('CONTEXT_WINDOW_EXCEEDED')
   })
 
+  it('recognizes generic quota exhaustion across HTTP and stream failures while keeping sharing limit distinct', () => {
+    const httpQuota = providerError({ status: 429, errorCode: 'insufficient_quota', detail: 'You exceeded your current quota.' })
+    expect(httpQuota.code).toBe('QUOTA')
+    expect(httpQuota.message).toContain('chatgpt.com/settings/usage')
+
+    const streamQuota = providerError({ errorType: 'insufficient_quota', detail: 'Usage limit reached for this plan.' })
+    expect(streamQuota.code).toBe('QUOTA')
+
+    const sharing = providerError({
+      errorCode: 'subscription_sharing_usage_limit_exceeded',
+      detail: 'The ChatGPT user has reached their Subscription Sharing usage limit.',
+    })
+    expect(sharing.code).toBe('SIWC_SHARING_LIMIT')
+  })
+
   it('maps generic provider error codes and types to retryable codes without an HTTP status', () => {
     expect(providerError({ errorType: 'server_error' })).toMatchObject({
       code: 'SERVER',

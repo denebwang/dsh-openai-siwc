@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { LlmRuntime } from '@deepseek-ai/dsh-llm'
+import { LlmRuntime, type RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
 import { AuthorizationService, type AuthorizationNotice } from '@deepseek-ai/dsh-authorization'
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
 import { LocalAttachmentStore } from '@deepseek-ai/dsh-attachment-local'
@@ -18,9 +18,11 @@ import type { ModelFilterController } from '../../src/model-filter.ts'
 import type { SiwcSession } from '../../src/session.ts'
 import type { MockOpenAI } from './mock-openai.ts'
 
-export type HarnessConfigOverrides = Partial<Omit<Config, 'hiddenModels'>> & {
+export type HarnessConfigOverrides = Partial<Omit<Config, 'hiddenModels' | 'retryPolicy'>> & {
   /** Raw plugin Config input; the schema normalizes it into the live hidden-list reference. */
   hiddenModels?: readonly string[]
+  /** Raw retry policy input; the schema normalizes it into the live retry-policy reference. */
+  retryPolicy?: RetryPolicyConfig
 }
 
 export interface Harness {

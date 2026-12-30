@@ -55,6 +55,22 @@ Override by id in the profile's `cordis.patch.yml`:
     hiddenModels:
       - model-slug-to-hide
       - another-model-slug         # exact model ids; changes apply live
+    retryPolicy:                   # live provider retry policy (executed by dsh-llm-retry)
+      mode: normal                 # or "always"
+      maxRetries: 5                # default 5 bounded retries
+      retryableCodes:              # defaults include SIWC_SHARING_LIMIT and QUOTA
+        - EMPTY_RESPONSE
+        - INVALID_TOOL_ARGUMENTS
+        - RATE_LIMIT
+        - SERVER
+        - TIMEOUT
+        - TRANSPORT
+        - SIWC_SHARING_LIMIT
+        - QUOTA
+      backoff:
+        initialDelayMs: 1000       # default 1000 ms
+        maxDelayMs: 30000          # default 30000 ms (also caps Retry-After in normal mode)
+        jitterRatio: 0.1           # default 0.1
     errorLogging: true               # write redacted request errors locally
     streamIdleTimeoutMs: 300000      # longest silence tolerated on an open stream
     maxRequestImageBytes: 20971520   # base64 image budget per request; DSH offloads the oldest images beyond it
@@ -138,7 +154,8 @@ Refresh runs inside DSH's cross-process exclusive write, so several DSH processe
 | Sign-in reports "Registration incomplete" | The callback carried no issued client_id. Sign in again |
 | Sign-in reports "ID token failed validation" | The ID token failed signature or claim checks and was not stored. Check the system clock and retry |
 | `SIWC_INVALID_PROMPT` (`invalid_prompt`) | OpenAI rejected the prompt. Review the provider detail and conversation context before submitting a revised request. No automatic retry. |
-| `SIWC_SHARING_LIMIT` (`subscription_sharing_usage_limit_exceeded`) | Pause requests and check the applicable windows at <https://chatgpt.com/settings/usage>. This code alone does not establish an empty plan or reset time. No automatic retry. |
+| `SIWC_SHARING_LIMIT` (`subscription_sharing_usage_limit_exceeded`) | OpenAI reported a shared usage limit (not necessarily an empty plan). Retried automatically up to 5 times by default via DSH's `retryPolicy` (`1s`–`30s` backoff, configurable live). If retries still fail, check the applicable windows at <https://chatgpt.com/settings/usage>. |
+| `QUOTA` (`insufficient_quota` / quota-exhausted errors) | OpenAI reported a quota or usage limit. Retried automatically under the default `retryPolicy` (`maxRetries: 5`, configurable live). If retries still fail, check usage at <https://chatgpt.com/settings/usage>. |
 | `SIWC_NOT_ELIGIBLE` | Plan usage is unavailable for this user, workspace, or policy. Not retried |
 | `SIWC_UNSUPPORTED_CAPABILITY` | The request used an unsupported input, tool, or model; `param=` in the message names it |
 | `AUTH` (401) | The token or permission was not accepted. Check `/siwc status`; sign in again only after the session is confirmed revoked |

@@ -689,3 +689,155 @@ describe('image input', () => {
     expect(body).toContain(ref.attachmentId)
   })
 })
+
+describe('retry policy for quota and sharing limits', () => {
+  beforeEach(async () => {
+    await signIn(h, mock)
+  })
+
+  it('registers a bounded default retry policy that retries SIWC_SHARING_LIMIT and QUOTA', async () => {
+    const policy = h.ctx.llm.providerRetryPolicy('openai-siwc')
+    expect(policy).toMatchObject({
+      mode: 'normal',
+      maxRetries: 5,
+      initialDelayMs: 1_000,
+      maxDelayMs: 30_000,
+      jitterRatio: 0.1,
+    })
+    expect(policy.mode === 'normal' && policy.retryableCodes).toEqual(
+      expect.arrayContaining(['SIWC_SHARING_LIMIT', 'QUOTA', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT']),
+    )
+    expect(policy.mode === 'normal' && policy.retryableCodes).not.toContain('SIWC_INVALID_PROMPT')
+    expect(policy.mode === 'normal' && policy.retryableCodes).not.toContain('SIWC_NOT_ELIGIBLE')
+
+    const prepared = await h.ctx.llm.prepareCall({ provider: 'openai-siwc', model: 'model-a' })
+    expect(prepared.retryPolicy).toEqual(policy)
+  })
+
+  it('honors configured retryPolicy overrides and applies live volatile updates', async () => {
+    await h.dispose()
+    h = await mountHarness(mock, { retryPolicy: { mode: 'normal', maxRetries: 3 } })
+    await signIn(h, mock)
+
+    expect(h.ctx.llm.providerRetryPolicy('openai-siwc')).toMatchObject({
+      mode: 'normal',
+      maxRetries: 3,
+      retryableCodes: expect.arrayContaining(['SIWC_SHARING_LIMIT', 'QUOTA']),
+    })
+
+    // Exercise live volatile updates through a mutable Volatile reference on a fresh mount.
+    await h.dispose()
+    const { Context } = await import('@deepseek-ai/cordis')
+    const { LlmRuntime } = await import('@deepseek-ai/dsh-llm')
+    const { AuthorizationService } = await import('@deepseek-ai/dsh-authorization')
+    const { LocalCredentialProvider } = await import('@deepseek-ai/dsh-credentials-local')
+    const { Config, applyWith } = await import('../../src/index.ts')
+    const { mkdtemp, rm } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-siwc-volatile-'))
+    const ctx = new Context()
+    let livePolicy: unknown = { mode: 'normal', maxRetries: 4 }
+    try {
+      await ctx.plugin(LocalCredentialProvider, { path: join(dir, '.credentials.yaml') })
+      await ctx.plugin(AuthorizationService)
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin({
+        name: 'openai-siwc',
+        inject: ['llm', 'credentials', 'authorization'],
+        apply: (c) => {
+          const base = Config({})
+          applyWith(c, { ...base, retryPolicy: { get: () => livePolicy } as never }, mock.endpoints, 5_000)
+        },
+      })
+      expect(ctx.llm.providerRetryPolicy('openai-siwc')).toMatchObject({ mode: 'normal', maxRetries: 4 })
+
+      livePolicy = { mode: 'normal', maxRetries: 2, retryableCodes: ['SERVER', 'SIWC_SHARING_LIMIT'] }
+      ;(ctx as unknown as { emit(event: string): void }).emit('loader/volatile-update')
+      expect(ctx.llm.providerRetryPolicy('openai-siwc')).toMatchObject({
+        mode: 'normal',
+        maxRetries: 2,
+        retryableCodes: ['SERVER', 'SIWC_SHARING_LIMIT'],
+      })
+
+      // An invalid volatile edit must not break or overwrite the last valid registration.
+      livePolicy = { mode: 'normal', maxRetries: -5 }
+      ;(ctx as unknown as { emit(event: string): void }).emit('loader/volatile-update')
+      expect(ctx.llm.providerRetryPolicy('openai-siwc')).toMatchObject({
+        mode: 'normal',
+        maxRetries: 2,
+        retryableCodes: ['SERVER', 'SIWC_SHARING_LIMIT'],
+      })
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('admits retries for HTTP and mid-stream sharing-limit and quota failures under the registered policy', async () => {
+    const policy = h.ctx.llm.providerRetryPolicy('openai-siwc')
+    expect(policy.mode).toBe('normal')
+    if (policy.mode !== 'normal') return
+
+    const responses = [
+      {
+        status: 429,
+        headers: { 'retry-after': '15' },
+        json: { error: { type: 'invalid_request_error', code: 'subscription_sharing_usage_limit_exceeded', message: 'limit 1' } },
+      },
+      {
+        events: [
+          { type: 'response.output_text.delta', item_id: 'm', content_index: 0, delta: 'partial' },
+          { type: 'response.failed', response: { error: { type: 'invalid_request_error', code: 'subscription_sharing_usage_limit_exceeded', message: 'limit 2' } } },
+        ],
+      },
+      {
+        events: [
+          { type: 'response.failed', response: { error: { type: 'insufficient_quota', code: null, message: 'You exceeded your current quota.' } } },
+        ],
+      },
+      { events: textEvents('Recovered!') },
+    ]
+
+    const seenCodes: string[] = []
+    let retries = 0
+    let finalText = ''
+    for (const response of responses) {
+      mock.nextResponse = response
+      const chunks = await collect(h.ctx.llm.stream(ask('try again')))
+      const finish = chunks.at(-1)!
+      if (finish.type === 'finish' && finish.reason.kind === 'error') {
+        const { failure } = finish.reason
+        seenCodes.push(failure.code)
+        // Mirror dsh-llm-retry normal-mode admission checks.
+        const eligible = policy.retryableCodes.includes(failure.code)
+          && retries < policy.maxRetries
+          && (failure.providerRetryAfterMs === undefined || failure.providerRetryAfterMs <= policy.maxDelayMs)
+        expect(eligible).toBe(true)
+        retries += 1
+      } else {
+        const assembler = new BlockAssembler()
+        for (const chunk of chunks) assembler.push(chunk)
+        finalText = (assembler.blocks()[0] as { text?: string })?.text ?? ''
+      }
+    }
+
+    expect(seenCodes).toEqual(['SIWC_SHARING_LIMIT', 'SIWC_SHARING_LIMIT', 'QUOTA'])
+    expect(retries).toBe(3)
+    expect(finalText).toBe('Recovered!')
+  })
+
+  it('surfaces an over-cap Retry-After so normal mode does not stall on long cooldowns', async () => {
+    const policy = h.ctx.llm.providerRetryPolicy('openai-siwc')
+    mock.nextResponse = {
+      status: 429,
+      headers: { 'retry-after': '120' },
+      json: { error: { type: 'invalid_request_error', code: 'subscription_sharing_usage_limit_exceeded', message: 'long cooldown' } },
+    }
+    const finish = (await collect(h.ctx.llm.stream(ask('x')))).at(-1)!
+    expect(finish).toMatchObject({
+      reason: { kind: 'error', failure: { code: 'SIWC_SHARING_LIMIT', providerRetryAfterMs: 120_000 } },
+    })
+    expect(120_000).toBeGreaterThan(policy.maxDelayMs)
+  })
+})
